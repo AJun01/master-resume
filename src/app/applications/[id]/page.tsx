@@ -12,6 +12,7 @@ import {
 } from "@/lib/db/schema";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatusControl } from "@/components/applications/StatusControl";
+import { ApplicationResumePanel } from "@/components/applications/ApplicationResumePanel";
 import { fmtDate, daysSince, scoreColor } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
@@ -105,14 +106,11 @@ export default async function ApplicationDetail({
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Left: preview */}
         <div className="lg:col-span-2">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-            Latest resume {latest ? `(v${latest.version})` : ""}
-          </h2>
-          {previewHtml ? (
-            <iframe
-              title="resume"
-              srcDoc={previewHtml}
-              className="h-[700px] w-full rounded-md border border-line bg-white"
+          {latest && previewHtml ? (
+            <ApplicationResumePanel
+              resumeVersionId={latest.id}
+              initialHtml={previewHtml}
+              version={latest.version}
             />
           ) : (
             <div className="rounded-md border border-line bg-surface p-6 text-sm text-muted">

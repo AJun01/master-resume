@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import type { TailorResponse } from "@/lib/ui/types";
 import { QaPanel } from "@/components/tailor/QaPanel";
 import { DiffPanel } from "@/components/tailor/DiffPanel";
+import { ResumeEditor } from "@/components/resume/ResumeEditor";
 
 const REFERRAL_OPTIONS = [
   { value: "direct", label: "Direct apply" },
@@ -33,6 +34,11 @@ export default function TailorPage() {
   });
   const [exporting, setExporting] = useState(false);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [currentHtml, setCurrentHtml] = useState<string>("");
+
+  const handleHtmlChange = useCallback((html: string) => {
+    setCurrentHtml(html);
+  }, []);
 
   async function runTailor() {
     setError(null);
@@ -57,7 +63,9 @@ export default function TailorPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Tailoring failed");
-      setResult(data as TailorResponse);
+      const tailored = data as TailorResponse;
+      setResult(tailored);
+      setCurrentHtml(tailored.html);
       setChecks({
         ats: false,
         blockers: data.qa.passed,
@@ -82,7 +90,11 @@ export default function TailorPage() {
       const res = await fetch("/api/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resumeVersionId: result.resumeVersionId, force }),
+        body: JSON.stringify({
+          resumeVersionId: result.resumeVersionId,
+          html: currentHtml || result.html,
+          force,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Export failed");
@@ -229,16 +241,11 @@ export default function TailorPage() {
               omissions={result.tailor.omissions}
             />
 
-            <div className="rounded-md border border-line bg-surface">
-              <div className="border-b border-line px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                Preview (matches resume.html SSOT)
-              </div>
-              <iframe
-                title="resume preview"
-                srcDoc={result.html}
-                className="h-[600px] w-full rounded-b-md bg-white"
-              />
-            </div>
+            <ResumeEditor
+              resumeVersionId={result.resumeVersionId}
+              initialHtml={result.html}
+              onHtmlChange={handleHtmlChange}
+            />
 
             {/* Pre-submit checklist */}
             <div className="rounded-md border border-line bg-surface p-4">

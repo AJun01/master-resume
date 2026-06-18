@@ -2,8 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { APPLICATION_STATUSES } from "@/lib/db/schema";
-import { STATUS_META } from "@/lib/applications/status-meta";
+import {
+  APPLICATION_STATUSES,
+  STATUS_META,
+} from "@/lib/applications/status-meta";
 
 interface EmailRow {
   id: string;

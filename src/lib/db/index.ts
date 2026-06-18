@@ -19,25 +19,81 @@ function resolveDbPath(): string {
 type DrizzleDb = ReturnType<typeof drizzle<typeof schema>>;
 
 let _db: DrizzleDb | null = null;
+let _sqlite: Database.Database | null = null;
+let _exitHookRegistered = false;
+
+export const DB_PATH = resolveDbPath();
 
 /**
  * Lazily open the SQLite connection on first query. Deferring the open keeps
  * the DB from being touched at module-import time (which breaks Next.js build
  * page-data collection with SQLITE_BUSY when many route modules import it).
+ *
+ * Durability config (local single-user tool — correctness over throughput):
+ *  - WAL journal for crash-safety
+ *  - synchronous = FULL so a committed write is fsync'd to disk (survives
+ *    power loss, not just app crashes)
+ *  - wal_autocheckpoint keeps the -wal file from growing unbounded and folds
+ *    data back into app.db regularly
+ *  - on process exit we run a TRUNCATE checkpoint so app.db is self-contained
  */
 function initDb(): DrizzleDb {
   if (_db) return _db;
-  const dbPath = resolveDbPath();
+  const dbPath = DB_PATH;
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
   const sqlite = new Database(dbPath);
   sqlite.pragma("journal_mode = WAL");
+  sqlite.pragma("synchronous = FULL");
   sqlite.pragma("busy_timeout = 5000");
+  sqlite.pragma("wal_autocheckpoint = 64");
   sqlite.pragma("foreign_keys = ON");
   ensureSchema(sqlite);
 
+  _sqlite = sqlite;
+  registerExitHook();
+
   _db = drizzle(sqlite, { schema });
+
+  // Best-effort auto-backup of the previous session's data, once per process.
+  // Dynamic import avoids a static cycle and keeps better-sqlite3 out of any
+  // non-node bundle (it only loads here, in the Node server runtime).
+  void import("./backup")
+    .then((m) => m.autoBackupOnBoot())
+    .catch(() => {});
+
   return _db;
+}
+
+/** Fold the WAL back into app.db so the main file is complete & self-contained. */
+export function checkpoint(): void {
+  if (!_sqlite) return;
+  try {
+    _sqlite.pragma("wal_checkpoint(TRUNCATE)");
+  } catch {
+    // best-effort; safe to ignore
+  }
+}
+
+/** Raw better-sqlite3 handle (for the online backup API). Opens if needed. */
+export function getSqlite(): Database.Database {
+  initDb();
+  return _sqlite!;
+}
+
+function registerExitHook() {
+  if (_exitHookRegistered) return;
+  _exitHookRegistered = true;
+  const flush = () => checkpoint();
+  process.once("exit", flush);
+  process.once("SIGINT", () => {
+    flush();
+    process.exit(0);
+  });
+  process.once("SIGTERM", () => {
+    flush();
+    process.exit(0);
+  });
 }
 
 /** Proxy that initializes the connection on first property access. */

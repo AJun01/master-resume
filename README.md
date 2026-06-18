@@ -74,6 +74,32 @@ The SQLite database (`data/app.db`) and generated resumes (`output/resumes/`) ar
 4. Add yourself as a test user on the OAuth consent screen.
 5. Put the client id/secret in `.env.local`, then click *Sync Gmail* on the board.
 
+## Data persistence (local-only)
+
+All application data lives in a local **SQLite** database at `data/app.db` and **persists across restarts** — turning the server off does not lose anything. Generated resumes live in `output/resumes/`. Both are git-ignored (your data stays on your machine).
+
+Durability is hardened for a single-user local tool:
+- **WAL journal + `synchronous = FULL`** — a committed write is fsync'd to disk, surviving app crashes and power loss.
+- **Auto-checkpoint** folds the write-ahead log back into `app.db` so the main file stays current.
+- **Graceful-shutdown checkpoint** — on `SIGINT`/`SIGTERM`/exit the WAL is flushed so `app.db` is self-contained.
+- **Auto-backup on boot** — each time the server starts it snapshots the previous session's data (if >30 min since the last backup) to `data/backups/`.
+
+### Backups & restore
+
+| Action | Command / UI |
+|---|---|
+| Binary backup (WAL-safe, full DB) | `npm run db:backup` → `data/backups/app-<ts>.db` (keeps last 20) |
+| JSON snapshot (portable, git-friendly) | `npm run db:snapshot` → `data/snapshots/snapshot-<ts>.json` |
+| Fold WAL into `app.db` | `npm run db:checkpoint` |
+| Download snapshot from UI | Board → **Download backup** (`GET /api/backup`) |
+| Make a backup from UI | Board → **Backup now** (`POST /api/backup`) |
+| Restore a JSON snapshot | `npm run db:restore -- data/snapshots/<file>.json` (replaces all rows; takes a safety backup first) |
+| Restore a binary backup | stop the server, then `npm run db:restore -- data/backups/<file>.db` |
+
+> The binary backup uses SQLite's online backup API, so it captures everything including un-checkpointed WAL data — a plain `cp data/app.db` can miss recent writes, so prefer `npm run db:backup`.
+
+To move your data to another machine, copy the whole `data/` folder, or use a JSON snapshot.
+
 ## Output layout
 
 ```

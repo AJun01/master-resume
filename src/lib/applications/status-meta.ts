@@ -1,9 +1,48 @@
-import type { ApplicationStatus } from "../db/schema";
-
 /**
- * Pure, client-safe status metadata (no DB / node imports) so it can be
- * imported by client components without pulling in better-sqlite3.
+ * Pure, client-safe status metadata and constants. NO db / drizzle / node
+ * imports — so client components can import these without dragging the Drizzle
+ * ORM (and its CJS/ESM interop) into the browser bundle.
+ *
+ * This is the canonical definition of the pipeline statuses; db/schema.ts
+ * re-exports from here for server-side use.
  */
+
+export const APPLICATION_STATUSES = [
+  "draft",
+  "jd_analyzed",
+  "tailored",
+  "qa_passed",
+  "ready_to_apply",
+  "applied",
+  "screening",
+  "phone_screen",
+  "technical",
+  "onsite",
+  "offer",
+  "rejected",
+  "ghosted",
+  "withdrawn",
+] as const;
+
+export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+
+/** Terminal (closed) statuses. */
+export const TERMINAL_STATUSES: ApplicationStatus[] = [
+  "rejected",
+  "ghosted",
+  "withdrawn",
+];
+
+/** Statuses that represent a real interview signal (for lift analytics). */
+export const INTERVIEW_STATUSES: ApplicationStatus[] = [
+  "screening",
+  "phone_screen",
+  "technical",
+  "onsite",
+  "offer",
+];
+
+/** Human labels + funnel grouping for statuses (shared by UI + analytics). */
 export const STATUS_META: Record<
   ApplicationStatus,
   { label: string; group: "pre" | "applied" | "interview" | "terminal" }

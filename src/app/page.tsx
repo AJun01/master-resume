@@ -32,6 +32,22 @@ export default async function Board() {
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-lg font-semibold">Monitor Board</h1>
         <div className="flex gap-2">
+          <a
+            href="/api/backup"
+            className="rounded border border-line bg-surface px-3 py-2 text-sm hover:bg-canvas"
+            title="Download a JSON snapshot of all data"
+          >
+            Download backup
+          </a>
+          <form action="/api/backup" method="post">
+            <button
+              type="submit"
+              className="rounded border border-line bg-surface px-3 py-2 text-sm hover:bg-canvas"
+              title="Save a binary backup to data/backups"
+            >
+              Backup now
+            </button>
+          </form>
           <form action="/api/gmail/sync" method="post">
             <button
               type="submit"

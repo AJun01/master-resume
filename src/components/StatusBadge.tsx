@@ -1,5 +1,7 @@
-import { STATUS_META } from "@/lib/applications/status-meta";
-import type { ApplicationStatus } from "@/lib/db/schema";
+import {
+  STATUS_META,
+  type ApplicationStatus,
+} from "@/lib/applications/status-meta";
 
 const GROUP_CLASS: Record<string, string> = {
   pre: "bg-canvas text-muted",

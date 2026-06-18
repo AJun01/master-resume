@@ -9,7 +9,8 @@ export const maxDuration = 120;
 export async function POST(req: Request) {
   if (!(await isConnected())) {
     // Not connected: send the user into the OAuth flow.
-    return NextResponse.redirect(new URL("/api/gmail/oauth", req.url));
+    // 303 so the browser switches POST -> GET (oauth only allows GET).
+    return NextResponse.redirect(new URL("/api/gmail/oauth", req.url), 303);
   }
   try {
     const result = await runGmailSync();
@@ -21,7 +22,8 @@ export async function POST(req: Request) {
         updated: String(result.autoUpdated),
         review: String(result.needsReview),
       });
-      return NextResponse.redirect(new URL(`/?${q.toString()}`, req.url));
+      // 303 -> GET on the board page.
+      return NextResponse.redirect(new URL(`/?${q.toString()}`, req.url), 303);
     }
     return NextResponse.json(result);
   } catch (e) {

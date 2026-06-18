@@ -49,7 +49,7 @@ interface CallOptions<S extends z.ZodTypeAny> {
 
 /**
  * Call Claude expecting structured JSON validated by a zod schema.
- * Retries once at temperature 0 if parsing/validation fails.
+ * Retries once with a stricter instruction if parsing/validation fails.
  */
 export async function callStructured<S extends z.ZodTypeAny>(
   opts: CallOptions<S>,
@@ -67,10 +67,12 @@ export async function callStructured<S extends z.ZodTypeAny>(
         ? opts.user
         : `${opts.user}\n\nIMPORTANT: Your previous response was not valid JSON matching the required schema. Return ONLY the JSON object, no prose, no markdown fences.`;
 
+    // NOTE: `temperature` is intentionally omitted. Newer Claude models
+    // (e.g. claude-opus-4-8) deprecate it and reject the request if sent.
+    // The `opts.temperature` field is kept for callers but not forwarded.
     const resp = await claude.messages.create({
       model,
       max_tokens: maxTokens,
-      temperature: attempt === 0 ? (opts.temperature ?? 0) : 0,
       system: opts.system,
       messages: [{ role: "user", content: userContent }],
     });

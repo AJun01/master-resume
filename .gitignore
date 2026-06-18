@@ -12,9 +12,8 @@ next-env.d.ts
 # production
 /build
 
-# data & generated artifacts
-/data/*.db
-/data/*.db-*
+# data & generated artifacts (runtime state stays local, never committed)
+/data/
 /output/
 
 # env

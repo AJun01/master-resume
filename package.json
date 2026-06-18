@@ -8,9 +8,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/lib/db/migrate.ts",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "db:backup": "tsx scripts/backup.mts",
+    "db:snapshot": "tsx scripts/snapshot.mts",
+    "db:restore": "tsx scripts/restore.mts",
+    "db:checkpoint": "tsx scripts/checkpoint.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",

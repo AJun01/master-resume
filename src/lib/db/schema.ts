@@ -8,44 +8,14 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-/**
- * Pipeline status values. Ordered roughly by funnel stage so the board can
- * render a sensible progression. Terminal states sit at the end.
- */
-export const APPLICATION_STATUSES = [
-  "draft",
-  "jd_analyzed",
-  "tailored",
-  "qa_passed",
-  "ready_to_apply",
-  "applied",
-  "screening",
-  "phone_screen",
-  "technical",
-  "onsite",
-  "offer",
-  "rejected",
-  "ghosted",
-  "withdrawn",
-] as const;
-
-export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
-
-/** Statuses that count as "active" (not terminal). */
-export const TERMINAL_STATUSES: ApplicationStatus[] = [
-  "rejected",
-  "ghosted",
-  "withdrawn",
-];
-
-/** Statuses that represent a real interview signal (for lift analytics). */
-export const INTERVIEW_STATUSES: ApplicationStatus[] = [
-  "screening",
-  "phone_screen",
-  "technical",
-  "onsite",
-  "offer",
-];
+// Status constants live in a client-safe module (no drizzle) and are
+// re-exported here for server-side convenience.
+export {
+  APPLICATION_STATUSES,
+  TERMINAL_STATUSES,
+  INTERVIEW_STATUSES,
+} from "../applications/status-meta";
+export type { ApplicationStatus } from "../applications/status-meta";
 
 const now = sql`(strftime('%s','now') * 1000)`;
 
