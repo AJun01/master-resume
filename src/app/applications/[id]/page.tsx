@@ -1,0 +1,265 @@
+import { promises as fs } from "node:fs";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import {
+  applications,
+  jdAnalyses,
+  resumeVersions,
+  statusEvents,
+  emailEvents,
+} from "@/lib/db/schema";
+import { StatusBadge } from "@/components/StatusBadge";
+import { StatusControl } from "@/components/applications/StatusControl";
+import { fmtDate, daysSince, scoreColor } from "@/lib/ui/format";
+
+export const dynamic = "force-dynamic";
+
+export default async function ApplicationDetail({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+
+  const appRows = await db
+    .select()
+    .from(applications)
+    .where(eq(applications.id, id))
+    .limit(1);
+  if (!appRows.length) notFound();
+  const app = appRows[0];
+
+  const [versions, analyses, events, emails] = await Promise.all([
+    db
+      .select()
+      .from(resumeVersions)
+      .where(eq(resumeVersions.applicationId, id))
+      .orderBy(desc(resumeVersions.version)),
+    db
+      .select()
+      .from(jdAnalyses)
+      .where(eq(jdAnalyses.applicationId, id))
+      .orderBy(desc(jdAnalyses.createdAt))
+      .limit(1),
+    db
+      .select()
+      .from(statusEvents)
+      .where(eq(statusEvents.applicationId, id))
+      .orderBy(desc(statusEvents.createdAt)),
+    db
+      .select()
+      .from(emailEvents)
+      .where(eq(emailEvents.applicationId, id))
+      .orderBy(desc(emailEvents.processedAt)),
+  ]);
+
+  const latest = versions[0];
+  let previewHtml = "";
+  if (latest) {
+    try {
+      previewHtml = await fs.readFile(latest.htmlPath, "utf8");
+    } catch {
+      previewHtml = "";
+    }
+  }
+  const analysis = analyses[0];
+  const sinceApplied = daysSince(app.appliedAt);
+
+  return (
+    <div className="mx-auto max-w-6xl px-6 py-8">
+      <Link href="/applications" className="text-xs text-muted hover:underline">
+        ← All applications
+      </Link>
+
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">{app.company}</h1>
+          <p className="text-sm text-muted">{app.roleTitle}</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <StatusBadge status={app.status} />
+          <StatusControl applicationId={app.id} current={app.status} />
+        </div>
+      </div>
+
+      {/* Summary stats */}
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="ATS Score" value={`${app.atsScore ?? "—"}`} className={scoreColor(app.atsScore)} />
+        <Stat label="Change vs baseline" value={app.changeRatio != null ? `${Math.round(app.changeRatio * 100)}%` : "—"} />
+        <Stat label="Channel" value={app.referralSource} />
+        <Stat
+          label="Applied"
+          value={app.appliedAt ? `${fmtDate(app.appliedAt)}${sinceApplied != null ? ` (${sinceApplied}d)` : ""}` : "Not yet"}
+        />
+      </div>
+
+      {sinceApplied != null && sinceApplied >= 21 && app.status === "applied" && (
+        <div className="mt-3 rounded border-l-2 border-warn bg-warn/5 px-3 py-2 text-sm text-warn">
+          No response in {sinceApplied} days — likely ghosted. Consider following
+          up or marking it closed.
+        </div>
+      )}
+
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Left: preview */}
+        <div className="lg:col-span-2">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+            Latest resume {latest ? `(v${latest.version})` : ""}
+          </h2>
+          {previewHtml ? (
+            <iframe
+              title="resume"
+              srcDoc={previewHtml}
+              className="h-[700px] w-full rounded-md border border-line bg-white"
+            />
+          ) : (
+            <div className="rounded-md border border-line bg-surface p-6 text-sm text-muted">
+              No rendered resume on disk.
+            </div>
+          )}
+
+          {/* Versions */}
+          {versions.length > 0 && (
+            <div className="mt-4">
+              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                Versions
+              </h2>
+              <div className="overflow-hidden rounded-md border border-line bg-surface text-sm">
+                <table className="w-full">
+                  <thead className="border-b border-line bg-canvas text-left text-xs uppercase text-muted">
+                    <tr>
+                      <th className="px-3 py-2">Version</th>
+                      <th className="px-3 py-2">ATS</th>
+                      <th className="px-3 py-2">Change</th>
+                      <th className="px-3 py-2">QA</th>
+                      <th className="px-3 py-2">PDF</th>
+                      <th className="px-3 py-2">Created</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {versions.map((v) => (
+                      <tr key={v.id} className="border-b border-line last:border-0">
+                        <td className="px-3 py-2">v{v.version}</td>
+                        <td className={`px-3 py-2 ${scoreColor(v.atsScore)}`}>
+                          {v.atsScore ?? "—"}
+                        </td>
+                        <td className="px-3 py-2 text-muted">
+                          {v.changeRatio != null
+                            ? `${Math.round(v.changeRatio * 100)}%`
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-2">
+                          {v.qaPassed ? (
+                            <span className="text-accent">passed</span>
+                          ) : (
+                            <span className="text-danger">blocked</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-muted">
+                          {v.pdfPath ? "✓" : "—"}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-muted">
+                          {fmtDate(v.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: analysis + timeline + emails */}
+        <div className="space-y-6">
+          {analysis && (
+            <div className="rounded-md border border-line bg-surface p-4">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+                JD Analysis
+              </h2>
+              <p className="mt-2 text-xs text-muted">
+                {analysis.seniority} · {analysis.roleArchetype}
+              </p>
+              <div className="mt-2">
+                <div className="text-xs font-medium">Must-have</div>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {analysis.mustHaveKeywords.map((k) => (
+                    <span
+                      key={k}
+                      className="rounded bg-canvas px-1.5 py-0.5 text-[11px]"
+                    >
+                      {k}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-md border border-line bg-surface p-4">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              Status timeline
+            </h2>
+            <ol className="mt-2 space-y-2">
+              {events.map((e) => (
+                <li key={e.id} className="text-sm">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status={e.toStatus} />
+                    <span className="text-xs text-muted">{fmtDate(e.createdAt)}</span>
+                    <span className="text-[10px] uppercase text-muted">
+                      {e.source}
+                    </span>
+                  </div>
+                  {e.note && (
+                    <p className="ml-1 mt-0.5 text-xs text-muted">{e.note}</p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          {emails.length > 0 && (
+            <div className="rounded-md border border-line bg-surface p-4">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+                Linked emails
+              </h2>
+              <ul className="mt-2 space-y-2">
+                {emails.map((m) => (
+                  <li key={m.id} className="text-sm">
+                    <div className="font-medium">{m.subject}</div>
+                    <div className="text-xs text-muted">
+                      {m.parsedStatus} ·{" "}
+                      {m.confidence != null
+                        ? `${Math.round(m.confidence * 100)}%`
+                        : "—"}{" "}
+                      · {fmtDate(m.receivedAt)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  className = "",
+}: {
+  label: string;
+  value: string;
+  className?: string;
+}) {
+  return (
+    <div className="rounded-md border border-line bg-surface p-3">
+      <div className="text-xs text-muted">{label}</div>
+      <div className={`mt-0.5 text-sm font-medium ${className}`}>{value}</div>
+    </div>
+  );
+}

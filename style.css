@@ -1,0 +1,136 @@
+@media print {
+  body {
+    display: flex;
+    flex-direction: column;
+    justify-content: center; /* 垂直居中 */
+    height: 100vh; /* 填满一页纸的高度 */
+    margin: 0 2.5rem 0; /* 去掉默认外边距 */
+  }
+
+  @page {
+    size: A4;
+    margin: 0; /* 也可以设置 20mm 等 */
+  }
+}
+/* 
+空格
+section之间：4px
+内容之间：8px
+work&prject的小标题之间:4px
+*/
+body {
+  font-family: "Times New Roman", Times, serif;
+  font-size: 12.5px;
+}
+section {
+  margin-bottom: 4px;
+}
+/*-------------------- title --------------------*/
+header {
+  text-align: center;
+}
+header h1 {
+  font-size: 20px;
+  margin: 0 0 2px 0; /*上、右、下、左*/
+}
+header h2 {
+  font-size: 12px;
+  font-weight: normal;
+  margin: 0;
+}
+header h2 a {
+  color: black;
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+/*-------------------- 每个title和线 --------------------*/
+.title h3 {
+  margin: 0;
+  font-size: 14px;
+}
+hr {
+  margin: 0 0 4px 0;
+}
+/*-------------------- Skills --------------------*/
+.skills p {
+  margin: 0 0 8px 0;
+}
+.skills span {
+  font-weight: bold;
+}
+/*-------------------- Work --------------------*/
+
+.title1 {
+  display: flex;
+  justify-content: space-between;
+}
+.title1 .time {
+  font-weight: 400;
+  font-style: italic;
+}
+.item {
+  margin-bottom: 15px; 
+}
+.title1 h4 {
+  margin: 0 0 4px 0;
+}
+.title2 {
+  display: flex;
+  justify-content: space-between;
+  font-style: italic;
+}
+
+.title2 h4 {
+  font-weight: 400;
+  margin: 0 0 8px 0;
+}
+ul {
+  margin: 0 0 8px 0;
+  padding-inline-start: 16px;
+}
+li {
+  margin: 0 0 4px 0;
+}
+li span {
+  font-weight: bold;
+}
+hr {
+  margin-bottom: 0 0 8px 0;
+}
+
+.work .title1 h4 {
+  margin: 0 0 4px 0;
+}
+.project .title1 h4 {
+  margin: 0 0 4px 0;
+}
+.edu .title1 span {
+  font-weight: normal;
+}
+td.bullet {
+  vertical-align: top;
+  padding-right: 2px;
+  font-size: 1.2em;
+}
+
+/* GitHub 图标按钮样式 */
+.github-link {
+  color: #333;           /* 初始颜色：深灰 */
+  text-decoration: none;
+  margin-left: 10px;     /* 与标题保持间距 */
+  font-size: 1em;     /* 比标题略小 */
+  vertical-align: middle;
+  transition: color 0.3s ease;
+}
+
+.github-link:hover {
+  color: #007bff;        /* 鼠标悬停变色（可根据你简历的主题色调整） */
+}
+
+/* 确保标题和图标在一行显示 */
+.title1 h4 {
+  display: inline-flex;
+  align-items: center;
+}

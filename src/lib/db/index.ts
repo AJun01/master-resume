@@ -1,0 +1,155 @@
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import fs from "node:fs";
+import path from "node:path";
+import * as schema from "./schema";
+
+/**
+ * Single SQLite connection shared across the app. The file lives in ./data,
+ * created on first use. Schema is applied idempotently via ensureSchema() so
+ * there is no separate migration step for this single-user tool.
+ */
+
+function resolveDbPath(): string {
+  const url = process.env.DATABASE_URL ?? "file:./data/app.db";
+  const rel = url.replace(/^file:/, "");
+  return path.isAbsolute(rel) ? rel : path.join(process.cwd(), rel);
+}
+
+type DrizzleDb = ReturnType<typeof drizzle<typeof schema>>;
+
+let _db: DrizzleDb | null = null;
+
+/**
+ * Lazily open the SQLite connection on first query. Deferring the open keeps
+ * the DB from being touched at module-import time (which breaks Next.js build
+ * page-data collection with SQLITE_BUSY when many route modules import it).
+ */
+function initDb(): DrizzleDb {
+  if (_db) return _db;
+  const dbPath = resolveDbPath();
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+  const sqlite = new Database(dbPath);
+  sqlite.pragma("journal_mode = WAL");
+  sqlite.pragma("busy_timeout = 5000");
+  sqlite.pragma("foreign_keys = ON");
+  ensureSchema(sqlite);
+
+  _db = drizzle(sqlite, { schema });
+  return _db;
+}
+
+/** Proxy that initializes the connection on first property access. */
+export const db = new Proxy({} as DrizzleDb, {
+  get(_target, prop, receiver) {
+    const real = initDb();
+    const value = Reflect.get(real as object, prop, receiver);
+    return typeof value === "function" ? value.bind(real) : value;
+  },
+});
+
+export { schema };
+
+/**
+ * Create tables/indexes if they don't exist. Kept in sync with schema.ts.
+ * Using IF NOT EXISTS keeps this safe to run on every boot.
+ */
+function ensureSchema(conn: Database.Database) {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS applications (
+      id TEXT PRIMARY KEY,
+      company TEXT NOT NULL,
+      company_normalized TEXT NOT NULL,
+      role_title TEXT NOT NULL,
+      role_normalized TEXT NOT NULL,
+      jd_text TEXT NOT NULL,
+      jd_url TEXT,
+      jd_posted_at INTEGER,
+      status TEXT NOT NULL DEFAULT 'tailored',
+      variant TEXT NOT NULL DEFAULT 'tailored',
+      referral_source TEXT NOT NULL DEFAULT 'direct',
+      ats_score INTEGER,
+      keyword_coverage TEXT,
+      change_ratio REAL,
+      applied_at INTEGER,
+      ghosted_at INTEGER,
+      notes TEXT,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000),
+      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS app_company_role_unique
+      ON applications (company_normalized, role_normalized);
+    CREATE INDEX IF NOT EXISTS app_status_idx ON applications (status);
+
+    CREATE TABLE IF NOT EXISTS jd_analyses (
+      id TEXT PRIMARY KEY,
+      application_id TEXT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+      must_have_keywords TEXT NOT NULL,
+      nice_to_have_keywords TEXT NOT NULL,
+      seniority TEXT NOT NULL,
+      role_archetype TEXT NOT NULL,
+      title_suggestion TEXT,
+      company_one_liner TEXT,
+      raw_analysis TEXT,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000)
+    );
+
+    CREATE TABLE IF NOT EXISTS resume_versions (
+      id TEXT PRIMARY KEY,
+      application_id TEXT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL DEFAULT 1,
+      dir_path TEXT NOT NULL,
+      html_path TEXT NOT NULL,
+      pdf_path TEXT,
+      txt_path TEXT,
+      tailored_result TEXT,
+      qa_report TEXT,
+      ats_score INTEGER,
+      change_ratio REAL,
+      qa_warnings TEXT,
+      qa_passed INTEGER NOT NULL DEFAULT 0,
+      prompt_version TEXT,
+      is_final INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000)
+    );
+    CREATE INDEX IF NOT EXISTS rv_app_idx ON resume_versions (application_id);
+
+    CREATE TABLE IF NOT EXISTS status_events (
+      id TEXT PRIMARY KEY,
+      application_id TEXT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'manual',
+      note TEXT,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000)
+    );
+    CREATE INDEX IF NOT EXISTS se_app_idx ON status_events (application_id);
+
+    CREATE TABLE IF NOT EXISTS email_events (
+      id TEXT PRIMARY KEY,
+      gmail_message_id TEXT NOT NULL UNIQUE,
+      gmail_thread_id TEXT,
+      subject TEXT,
+      sender TEXT,
+      snippet TEXT,
+      parsed_company TEXT,
+      parsed_status TEXT,
+      confidence REAL,
+      interview_date INTEGER,
+      raw_parse TEXT,
+      application_id TEXT REFERENCES applications(id) ON DELETE SET NULL,
+      match_state TEXT NOT NULL DEFAULT 'unmatched',
+      received_at INTEGER,
+      processed_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000)
+    );
+    CREATE INDEX IF NOT EXISTS ee_app_idx ON email_events (application_id);
+    CREATE INDEX IF NOT EXISTS ee_match_idx ON email_events (match_state);
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT,
+      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000)
+    );
+  `);
+}

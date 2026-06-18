@@ -1,0 +1,113 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+
+let client: Anthropic | null = null;
+
+export function getClaude(): Anthropic {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "ANTHROPIC_API_KEY is not set. Add it to .env.local (see .env.local.example).",
+    );
+  }
+  if (!client) client = new Anthropic({ apiKey });
+  return client;
+}
+
+export const DEFAULT_MODEL =
+  process.env.ANTHROPIC_MODEL || "claude-sonnet-4-20250514";
+
+/** Strip markdown fences and extract the outermost JSON object/array. */
+export function extractJson(text: string): string {
+  let t = text.trim();
+  t = t.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "");
+  const firstObj = t.indexOf("{");
+  const firstArr = t.indexOf("[");
+  const start =
+    firstArr === -1
+      ? firstObj
+      : firstObj === -1
+        ? firstArr
+        : Math.min(firstObj, firstArr);
+  if (start === -1) return t.trim();
+  const openChar = t[start];
+  const closeChar = openChar === "{" ? "}" : "]";
+  const end = t.lastIndexOf(closeChar);
+  if (end === -1 || end < start) return t.slice(start).trim();
+  return t.slice(start, end + 1).trim();
+}
+
+interface CallOptions<S extends z.ZodTypeAny> {
+  system: string;
+  user: string;
+  schema: S;
+  model?: string;
+  maxTokens?: number;
+  /** temperature 0 for deterministic structured output. */
+  temperature?: number;
+}
+
+/**
+ * Call Claude expecting structured JSON validated by a zod schema.
+ * Retries once at temperature 0 if parsing/validation fails.
+ */
+export async function callStructured<S extends z.ZodTypeAny>(
+  opts: CallOptions<S>,
+): Promise<{ data: z.infer<S>; usage: { input: number; output: number } }> {
+  const claude = getClaude();
+  const model = opts.model ?? DEFAULT_MODEL;
+  const maxTokens = opts.maxTokens ?? 8000;
+
+  let lastErr: Error | null = null;
+  let usage = { input: 0, output: 0 };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const userContent =
+      attempt === 0
+        ? opts.user
+        : `${opts.user}\n\nIMPORTANT: Your previous response was not valid JSON matching the required schema. Return ONLY the JSON object, no prose, no markdown fences.`;
+
+    const resp = await claude.messages.create({
+      model,
+      max_tokens: maxTokens,
+      temperature: attempt === 0 ? (opts.temperature ?? 0) : 0,
+      system: opts.system,
+      messages: [{ role: "user", content: userContent }],
+    });
+
+    usage = {
+      input: usage.input + (resp.usage?.input_tokens ?? 0),
+      output: usage.output + (resp.usage?.output_tokens ?? 0),
+    };
+
+    const textPart = resp.content.find((c) => c.type === "text");
+    const raw = textPart && "text" in textPart ? textPart.text : "";
+
+    try {
+      const json = JSON.parse(extractJson(raw));
+      const parsed = opts.schema.safeParse(json);
+      if (parsed.success) return { data: parsed.data, usage };
+      lastErr = new Error(
+        `Schema validation failed: ${parsed.error.issues
+          .map((i) => `${i.path.join(".")}: ${i.message}`)
+          .join("; ")}`,
+      );
+    } catch (e) {
+      lastErr = new Error(`JSON parse failed: ${(e as Error).message}`);
+    }
+  }
+
+  throw lastErr ?? new Error("Claude structured call failed");
+}
+
+/** Rough USD cost estimate for Sonnet-class pricing (input/output per Mtok). */
+export function estimateCostUSD(usage: {
+  input: number;
+  output: number;
+}): number {
+  const inPerM = 3;
+  const outPerM = 15;
+  return (
+    (usage.input / 1_000_000) * inPerM + (usage.output / 1_000_000) * outPerM
+  );
+}

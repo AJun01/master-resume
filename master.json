@@ -1,0 +1,374 @@
+{
+  "_meta": {
+    "version": "2.0",
+    "last_updated": "2026-06-18",
+    "source_resume": "resume.html (validated baseline — generated multiple interviews WITHOUT JD tailoring)",
+    "principle": "Conservative micro-tuning. This text is a verified asset; the tailor keeps it by default and only adjusts when a JD clearly warrants it. bullet.text MUST stay in sync with resume.html.",
+    "target_roles": ["SDE", "SWE", "AI Engineer", "FDE", "FSE (Full Stack - FE/BE)"],
+    "tagging_legend": {
+      "roles": "Target role(s) this item fits. 'ALL' = always relevant.",
+      "domain": "Primary skill domain, used for JD keyword matching.",
+      "facts": "Ground-truth claims the bullet makes — used by fact-check to prevent hallucination.",
+      "metrics": "Quantified results that MUST be preserved verbatim in any tailored version.",
+      "keywords": "Searchable skills/concepts for ATS keyword-coverage scoring.",
+      "bold_keywords": "Terms wrapped in <b> in the validated resume; the renderer re-applies these."
+    }
+  },
+
+  "personal": {
+    "name": "AJ Liu",
+    "phone": "215-281-6977",
+    "email": "yujunliu150@gmail.com",
+    "location_note": "Willing to relocate",
+    "links": {
+      "linkedin": "https://www.linkedin.com/in/yujun-liu-challenger/",
+      "github": "https://github.com/AJun01"
+    }
+  },
+
+  "education": [
+    {
+      "credential": "AWS Cloud Solutions Architect – Associate",
+      "institution": null,
+      "date": "January 2026",
+      "type": "certification",
+      "roles": ["ALL"]
+    },
+    {
+      "credential": "MS, Computer Science",
+      "institution": "Boston University",
+      "start": "September 2023",
+      "end": "May 2025",
+      "type": "degree",
+      "roles": ["ALL"]
+    },
+    {
+      "credential": "BS, Information Sciences & Technology",
+      "institution": "Pennsylvania State University",
+      "start": "August 2018",
+      "end": "May 2022",
+      "type": "degree",
+      "roles": ["ALL"]
+    }
+  ],
+
+  "skills": {
+    "languages_frameworks": {
+      "label": "Languages & Frameworks",
+      "items": ["Java (Spring Boot)", "Python (FastAPI)", "Go", "C++", "SQL", "TypeScript", "React (Next.js)", "JUnit/Mockito", "PyTorch"],
+      "roles": ["ALL"]
+    },
+    "ai_data_infrastructure": {
+      "label": "AI & Data Infrastructure",
+      "items": ["RAG", "Agentic Workflows", "Vector Databases", "Redis", "Kafka", "ACID Transactions", "RBAC", "Multi-tenancy"],
+      "roles": ["AI Engineer", "FDE", "SWE"]
+    },
+    "cloud_devops": {
+      "label": "Cloud & DevOps",
+      "items": ["AWS", "Docker", "Kubernetes", "Terraform", "GitHub Actions (CI/CD)", "Prometheus", "ELK", "Distributed Tracing"],
+      "roles": ["SDE", "SWE", "FDE", "FSE (Full Stack - FE/BE)"]
+    }
+  },
+
+  "experience": [
+    {
+      "company": "iOffer.AI",
+      "location": "Cambridge, MA",
+      "title": "Forward Deployment & AI Developer",
+      "title_variants": {
+        "SDE": "Software Engineer",
+        "SWE": "Software Engineer",
+        "AI Engineer": "AI Engineer",
+        "FDE": "Forward Deployment Engineer",
+        "FSE (Full Stack - FE/BE)": "Software Engineer"
+      },
+      "start": "September 2024",
+      "end": "Present",
+      "bullets": [
+        {
+          "id": "exp1_b1",
+          "text": "Led pre-sales technical discovery for an AI-Native B2B platform, designing migration workflows to onboard enterprise customers",
+          "facts": ["pre-sales technical discovery", "AI-Native B2B platform", "migration workflows", "enterprise customer onboarding"],
+          "metrics": [],
+          "keywords": ["pre-sales", "technical discovery", "B2B", "enterprise", "migration", "onboarding", "solutions architecture"],
+          "bold_keywords": ["pre-sales technical discovery", "AI-Native B2B platform"],
+          "roles": ["FDE"],
+          "domain": "customer-facing / solutions architecture"
+        },
+        {
+          "id": "exp1_b2",
+          "text": "Architected a multi-tenant RBAC permission matrix system securing enterprise onboarding with zero privilege escalation",
+          "facts": ["multi-tenant RBAC permission matrix", "enterprise onboarding security", "zero privilege escalation"],
+          "metrics": ["zero privilege escalation"],
+          "keywords": ["RBAC", "multi-tenant", "permission matrix", "security", "access control", "authorization"],
+          "bold_keywords": ["multi-tenant RBAC permission matrix", "zero privilege escalation"],
+          "roles": ["SDE", "SWE", "FDE", "FSE (Full Stack - FE/BE)"],
+          "domain": "backend / security / system design"
+        },
+        {
+          "id": "exp1_b3",
+          "text": "Translated enterprise needs into a multi-agent orchestration service using ReAct framework and semantic routing for task delegation with unified function calling toolchain, optimizing LLM invocation logic to achieve a 96% reusable content for counseling report",
+          "facts": ["multi-agent orchestration service", "ReAct framework", "semantic routing", "unified function calling toolchain", "96% reusable content"],
+          "metrics": ["96%"],
+          "keywords": ["multi-agent", "orchestration", "ReAct", "semantic routing", "function calling", "LLM", "agentic"],
+          "bold_keywords": ["multi-agent orchestration service", "ReAct framework", "toolchain", "96%"],
+          "roles": ["AI Engineer", "FDE"],
+          "domain": "agentic AI / LLM orchestration"
+        },
+        {
+          "id": "exp1_b4",
+          "text": "Reengineered data ingestion tools for the agentic pipeline, integrating a fine-tuned knowledge base to elevate data quality by 400%",
+          "facts": ["data ingestion tools", "agentic pipeline", "fine-tuned knowledge base", "400% data quality improvement"],
+          "metrics": ["400%"],
+          "keywords": ["data ingestion", "pipeline", "knowledge base", "fine-tuning", "data quality", "ETL"],
+          "bold_keywords": ["data ingestion tools", "fine-tuned knowledge base", "400%"],
+          "roles": ["AI Engineer", "SWE", "FDE"],
+          "domain": "data pipelines / AI infrastructure"
+        },
+        {
+          "id": "exp1_b5",
+          "text": "Scaled the platform for multi-agent production by deploying a custom API gateway on AWS ECS Fargate for multi-tenant routing, integrating a Procrastinate queue to manage agentic task concurrency and reduce peak system overload by 80% with 40+ agencies",
+          "facts": ["custom API gateway", "AWS ECS Fargate", "multi-tenant routing", "Procrastinate queue", "agentic task concurrency", "80% overload reduction", "40+ agencies"],
+          "metrics": ["80%", "40+"],
+          "keywords": ["API gateway", "AWS", "ECS", "Fargate", "queue", "concurrency", "scalability", "distributed systems"],
+          "bold_keywords": ["custom API gateway", "AWS ECS Fargate", "Procrastinate queue", "agentic task concurrency", "80%", "40+"],
+          "roles": ["SDE", "SWE", "AI Engineer", "FDE"],
+          "domain": "distributed systems / cloud infrastructure / scalability"
+        }
+      ]
+    },
+    {
+      "company": "Google Summer of Code 2024 at GFOSS",
+      "location": "Remote",
+      "title": "Open-Source Module Developer",
+      "title_variants": {},
+      "start": "May 2024",
+      "end": "August 2024",
+      "bullets": [
+        {
+          "id": "exp2_b1",
+          "text": "Selected as a contributor from 40,000+ applicants to an open-source HTTPS traffic simulation tool for large-scale load injection testing",
+          "facts": ["selected from 40,000+ applicants", "open-source HTTPS traffic simulation tool", "large-scale load injection testing"],
+          "metrics": ["40,000+"],
+          "keywords": ["open-source", "HTTPS", "traffic simulation", "load testing", "load injection"],
+          "bold_keywords": ["40,000+", "HTTPS traffic simulation", "load injection"],
+          "roles": ["ALL"],
+          "domain": "credibility / selectivity signal"
+        },
+        {
+          "id": "exp2_b2",
+          "text": "Published an npm module to automate OpenAPI parsing, reducing configuration time to seconds with 100% endpoint coverage",
+          "facts": ["published npm module", "automated OpenAPI parsing", "100% endpoint coverage"],
+          "metrics": ["100%"],
+          "keywords": ["npm", "OpenAPI", "API", "tooling", "automation", "package"],
+          "bold_keywords": ["npm module", "OpenAPI parsing", "100% endpoint coverage"],
+          "roles": ["SDE", "SWE", "FSE (Full Stack - FE/BE)"],
+          "domain": "tooling / open-source / API design"
+        },
+        {
+          "id": "exp2_b3",
+          "text": "Developed a config-driven anonymization middleware for real-time PII sanitization with 100% coverage using optimized regex patterns",
+          "facts": ["config-driven anonymization middleware", "real-time PII sanitization", "100% coverage", "optimized regex patterns"],
+          "metrics": ["100%"],
+          "keywords": ["middleware", "PII", "data security", "regex", "sanitization", "privacy"],
+          "bold_keywords": ["config-driven anonymization middleware", "PII sanitization", "100% coverage"],
+          "roles": ["SDE", "SWE", "FDE"],
+          "domain": "backend / data security / middleware"
+        },
+        {
+          "id": "exp2_b4",
+          "text": "Integrated GPT-4o to orchestrate agentic workflows for more dynamic scenario generation and intelligent PII masking",
+          "facts": ["GPT-4o integration", "agentic workflows", "dynamic scenario generation", "intelligent PII masking"],
+          "metrics": [],
+          "keywords": ["GPT-4o", "agentic", "workflows", "LLM", "PII masking"],
+          "bold_keywords": ["GPT-4o", "agentic workflows"],
+          "roles": ["AI Engineer", "FDE"],
+          "domain": "agentic AI / LLM integration"
+        },
+        {
+          "id": "exp2_b5",
+          "text": "Orchestrated CI/CD practices, managing PRs and automated workflows to streamline production deployments during Agile cycles",
+          "facts": ["CI/CD practices", "PR management", "automated workflows", "Agile cycles"],
+          "metrics": [],
+          "keywords": ["CI/CD", "DevOps", "Agile", "automation", "deployment", "pull requests"],
+          "bold_keywords": ["CI/CD", "Agile"],
+          "roles": ["SDE", "SWE", "FSE (Full Stack - FE/BE)"],
+          "domain": "DevOps / CI/CD"
+        }
+      ]
+    },
+    {
+      "company": "LeadershipEdge",
+      "location": "Newark, DE",
+      "title": "Web Developer",
+      "title_variants": {},
+      "start": "September 2022",
+      "end": "July 2023",
+      "bullets": [
+        {
+          "id": "exp3_b1",
+          "text": "Developed a web survey using WordPress and HTML/CSS, implementing interactive UI for user engagement and data collection",
+          "facts": ["web survey", "WordPress", "HTML/CSS", "interactive UI", "data collection"],
+          "metrics": [],
+          "keywords": ["WordPress", "HTML", "CSS", "frontend", "UI"],
+          "bold_keywords": ["WordPress", "HTML/CSS"],
+          "roles": ["FSE (Full Stack - FE/BE)"],
+          "domain": "frontend"
+        },
+        {
+          "id": "exp3_b2",
+          "text": "Engineered custom PHP API hooks to parse survey submissions into a MySQL database via robust phpMyAdmin data administration",
+          "facts": ["custom PHP API hooks", "MySQL database", "phpMyAdmin data administration"],
+          "metrics": [],
+          "keywords": ["PHP", "API", "MySQL", "database", "backend"],
+          "bold_keywords": ["PHP API hooks", "MySQL", "phpMyAdmin"],
+          "roles": ["FSE (Full Stack - FE/BE)", "SWE"],
+          "domain": "backend / database"
+        },
+        {
+          "id": "exp3_b3",
+          "text": "Leveraged SQL-driven visualization to generate interactive charts and MBTI-style results, delivering personalized feedback",
+          "facts": ["SQL-driven visualization", "interactive charts", "MBTI-style results", "personalized feedback"],
+          "metrics": [],
+          "keywords": ["SQL", "data visualization", "charts", "frontend"],
+          "bold_keywords": ["SQL-driven visualization", "interactive charts"],
+          "roles": ["FSE (Full Stack - FE/BE)"],
+          "domain": "data visualization / frontend"
+        },
+        {
+          "id": "exp3_b4",
+          "text": "Optimized site visibility via Yoast SEO, driving a 40% weekly user increase, leveraging Jetpack for cybersecurity and threat monitoring",
+          "facts": ["Yoast SEO optimization", "40% weekly user increase", "Jetpack cybersecurity", "threat monitoring"],
+          "metrics": ["40%"],
+          "keywords": ["SEO", "growth", "cybersecurity", "monitoring"],
+          "bold_keywords": ["Yoast SEO", "40% user increase", "Jetpack"],
+          "roles": ["FSE (Full Stack - FE/BE)"],
+          "domain": "growth / security"
+        }
+      ]
+    }
+  ],
+
+  "projects": [
+    {
+      "id": "proj1",
+      "name": "Agentic Film Production Workflow: Backlot Alpha",
+      "github_url": "https://github.com/AJun01/Backlot-Film-Maker",
+      "stack": ["React", "FastAPI", "Redis", "MinIO", "Anthropic Claude", "Google GenAI", "LlamaIndex"],
+      "summary": "Multi-agent film pipeline from script analysis to assets, roundtable collaboration, and generation",
+      "bullets": [
+        {
+          "id": "proj1_b1",
+          "text": "Engineered an agent-driven film platform automating end-to-end script breakdown, bible updates, assets, and adaptation across services",
+          "facts": ["agent-driven film platform", "end-to-end script breakdown", "bible updates", "asset generation"],
+          "metrics": [],
+          "keywords": ["agentic", "automation", "microservices", "AI", "orchestration"],
+          "bold_keywords": ["agent-driven"],
+          "roles": ["AI Engineer", "FDE", "SWE"],
+          "domain": "agentic AI / system design"
+        },
+        {
+          "id": "proj1_b2",
+          "text": "Delivered React Flow Chat-to-DAG with SSE streaming for live graph updates and visible multi-agent operator collaboration",
+          "facts": ["React Flow Chat-to-DAG", "SSE streaming", "live graph updates", "multi-agent operator collaboration"],
+          "metrics": [],
+          "keywords": ["React Flow", "DAG", "SSE", "streaming", "real-time", "frontend"],
+          "bold_keywords": ["React Flow", "Chat-to-DAG", "SSE"],
+          "roles": ["FSE (Full Stack - FE/BE)", "AI Engineer"],
+          "domain": "frontend / real-time systems"
+        },
+        {
+          "id": "proj1_b3",
+          "text": "Architected Redis roundtable: Coordinator and Moderator control turns, directives, and one shared canonical bible state",
+          "facts": ["Redis roundtable", "Coordinator and Moderator agents", "shared canonical state management"],
+          "metrics": [],
+          "keywords": ["Redis", "state management", "distributed systems", "coordination", "system design"],
+          "bold_keywords": ["Redis", "Coordinator", "Moderator"],
+          "roles": ["SDE", "SWE", "AI Engineer"],
+          "domain": "distributed state management / system design"
+        },
+        {
+          "id": "proj1_b4",
+          "text": "Integrated Claude Extended Thinking streaming, forwarding interleaved thinking and text chunks to the live operator UI",
+          "facts": ["Claude Extended Thinking streaming", "interleaved thinking and text chunks", "live operator UI"],
+          "metrics": [],
+          "keywords": ["Claude", "streaming", "LLM", "real-time UI", "extended thinking"],
+          "bold_keywords": ["Claude Extended Thinking"],
+          "roles": ["AI Engineer", "FSE (Full Stack - FE/BE)"],
+          "domain": "LLM integration / streaming UI"
+        },
+        {
+          "id": "proj1_b5",
+          "text": "Implemented AAV with LlamaIndex retrieval and Pydantic schemas strictly enforcing cross-shot spatial and narrative asset consistency",
+          "facts": ["AAV asset validation", "LlamaIndex retrieval", "Pydantic schemas", "cross-shot consistency enforcement"],
+          "metrics": [],
+          "keywords": ["RAG", "LlamaIndex", "Pydantic", "retrieval", "validation", "data integrity"],
+          "bold_keywords": ["AAV", "LlamaIndex", "Pydantic"],
+          "roles": ["AI Engineer"],
+          "domain": "RAG / data validation"
+        },
+        {
+          "id": "proj1_b6",
+          "text": "Used MinIO pre-signed URLs for scalable multimodal I/O, per-role Claude or Gemini routing, and a ToolGate on high-risk destructive tools",
+          "facts": ["MinIO pre-signed URLs", "scalable multimodal I/O", "per-role Claude/Gemini routing", "ToolGate safety guardrail"],
+          "metrics": [],
+          "keywords": ["MinIO", "object storage", "multimodal", "model routing", "safety", "guardrails"],
+          "bold_keywords": ["MinIO", "ToolGate"],
+          "roles": ["AI Engineer", "SWE", "FDE"],
+          "domain": "AI infrastructure / safety guardrails"
+        }
+      ]
+    },
+    {
+      "id": "proj2",
+      "name": "AI Chatbot: BU Virtual Assistant (Capstone at BU)",
+      "github_url": "https://github.com/BUMETCS673/seprojects-cs673olf24team1/tree/main/code/ai-service/fast-api",
+      "stack": ["Java", "Spring Boot", "React", "AWS", "Web Services"],
+      "tech_display": "Java, Web Services",
+      "summary": "Backend & QA for capstone class project at BU, deployed and scaled an AI Chatbot web app",
+      "bullets": [
+        {
+          "id": "proj2_b1",
+          "text": "Engineered a React and Spring Boot chatbot deployed on AWS as a virtual advisor, resulting in 150+ students registered within the first week",
+          "facts": ["React and Spring Boot chatbot", "deployed on AWS", "virtual advisor", "150+ students registered in first week"],
+          "metrics": ["150+"],
+          "keywords": ["React", "Spring Boot", "AWS", "full-stack", "Java", "cloud deployment"],
+          "bold_keywords": ["React", "Spring Boot", "AWS", "150+"],
+          "roles": ["SDE", "SWE", "FSE (Full Stack - FE/BE)"],
+          "domain": "full-stack / cloud deployment"
+        },
+        {
+          "id": "proj2_b2",
+          "text": "Managed the full product lifecycle by translating Jira user stories into technical specifications to design and implement business logic",
+          "facts": ["full product lifecycle", "Jira user stories", "technical specifications", "business logic implementation"],
+          "metrics": [],
+          "keywords": ["product lifecycle", "Jira", "Agile", "requirements", "business logic"],
+          "bold_keywords": ["full product lifecycle", "Jira user stories", "business logic"],
+          "roles": ["SDE", "SWE", "FSE (Full Stack - FE/BE)"],
+          "domain": "product/process / Agile"
+        },
+        {
+          "id": "proj2_b3",
+          "text": "Implemented comprehensive unit and integration tests with JUnit and React Testing Library, achieving 95% code coverage",
+          "facts": ["unit and integration tests", "JUnit", "React Testing Library", "95% code coverage"],
+          "metrics": ["95%"],
+          "keywords": ["testing", "JUnit", "React Testing Library", "code coverage", "quality", "TDD"],
+          "bold_keywords": ["JUnit", "React Testing Library", "95%"],
+          "roles": ["SDE", "SWE", "FSE (Full Stack - FE/BE)"],
+          "domain": "testing / quality"
+        }
+      ]
+    }
+  ],
+
+  "tailor_fields": {
+    "role_priority_defaults": {
+      "SDE": ["exp1_b2", "exp1_b5", "exp2_b2", "exp2_b5", "proj1_b3", "proj2_b1", "proj2_b3"],
+      "SWE": ["exp1_b2", "exp1_b4", "exp1_b5", "exp2_b2", "exp2_b5", "proj1_b1", "proj1_b3", "proj2_b1", "proj2_b3"],
+      "AI Engineer": ["exp1_b3", "exp1_b4", "exp1_b5", "exp2_b4", "proj1_b1", "proj1_b4", "proj1_b5", "proj1_b6"],
+      "FDE": ["exp1_b1", "exp1_b3", "exp1_b4", "exp1_b5", "exp2_b3", "exp2_b4", "proj1_b1", "proj1_b6"],
+      "FSE (Full Stack - FE/BE)": ["exp1_b2", "exp2_b2", "exp2_b5", "exp3_b1", "exp3_b2", "proj1_b2", "proj1_b4", "proj2_b1", "proj2_b2", "proj2_b3"]
+    },
+    "notes": "Starting defaults (5-7 bullets per role across all experience). The tailor uses these as hints, then reorders/selects against the specific JD. Conservative micro-tuning: default is to KEEP the baseline."
+  }
+}
