@@ -144,7 +144,7 @@ export function resolveTailor(
       const td = t?.bullets.find((b) => b.source_id === id);
       const fallback: TailoredBullet = td ?? {
         source_id: id,
-        action: "keep",
+        action: m.default_include === false ? "exclude" : "keep",
         text: m.text,
         bold_terms: m.bold_keywords,
         change_reason: "",
@@ -198,7 +198,7 @@ export function resolveTailor(
       const td = t?.bullets.find((b) => b.source_id === id);
       const fallback: TailoredBullet = td ?? {
         source_id: id,
-        action: "keep",
+        action: m.default_include === false ? "exclude" : "keep",
         text: m.text,
         bold_terms: m.bold_keywords,
         change_reason: "",

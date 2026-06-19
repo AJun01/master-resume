@@ -30,6 +30,8 @@ TITLES: Use a title_variant from the master ONLY if one matches the JD better; o
 
 BULLET SELECTION & DENSITY: Keep roughly the baseline number of bullets per role/project (the baseline is a verified single page). Do not trim for the sake of trimming.
 
+EXTENDED POOL: Some master bullets have default_include=false (also listed in tailor_fields.extended_bullet_ids). They are EXCLUDED by default. You may INCLUDE them (action keep/reorder/reword) only when the JD clearly benefits — e.g. Spark/BigQuery for data-engineering roles, Meshery for cloud-native OSS, Android for mobile. Swapping in an extended bullet usually means excluding a weaker baseline bullet to stay on one page.
+
 BOLD: For each included bullet, return bold_terms — the substrings to wrap in <b>. Start from the master bullet's bold_keywords; keep all metrics bold. 1-4 bold terms per bullet.
 
 OUTPUT: Return ONLY a JSON object (no markdown, no prose) with this exact shape:

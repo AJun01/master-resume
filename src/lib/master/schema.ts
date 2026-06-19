@@ -16,6 +16,8 @@ const bulletSchema = z.object({
   bold_keywords: z.array(z.string()).default([]),
   roles: z.array(z.string()).default([]),
   domain: z.string().default(""),
+  /** false = omit from baseline render unless tailor explicitly includes. */
+  default_include: z.boolean().default(true),
 });
 
 const educationSchema = z.object({
@@ -81,6 +83,8 @@ export const masterSchema = z.object({
   tailor_fields: z
     .object({
       role_priority_defaults: z.record(z.array(z.string())).default({}),
+      /** IDs sourced from non-baseline resume variants; default_include is false. */
+      extended_bullet_ids: z.array(z.string()).default([]),
       notes: z.string().optional(),
     })
     .optional(),
