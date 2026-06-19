@@ -12,19 +12,22 @@ export interface DiffStats {
 }
 
 export function computeDiffStats(resume: ResolvedResume): DiffStats {
-  const all = resume.allDecisions;
-  const total = all.length || 1;
-  const reworded = all.filter((d) => d.action === "reword").length;
-  const excluded = all.filter((d) => d.action === "exclude").length;
-  const reordered = all.filter((d) => d.action === "reorder").length;
-  const kept = all.filter((d) => d.action === "keep").length;
+  // The change budget is measured against the VERIFIED BASELINE only.
+  // Extended-pool bullets (default_include=false) are excluded by default and
+  // pulling them in is an improvement — neither should inflate the change ratio.
+  const baseline = resume.allDecisions.filter((d) => d.defaultInclude !== false);
+  const denom = baseline.length || 1;
+  const reworded = baseline.filter((d) => d.action === "reword").length;
+  const excluded = baseline.filter((d) => d.action === "exclude").length;
+  const reordered = baseline.filter((d) => d.action === "reorder").length;
+  const kept = baseline.filter((d) => d.action === "keep").length;
   return {
-    total: all.length,
+    total: baseline.length,
     kept,
     reordered,
     reworded,
     excluded,
-    changeRatio: (reworded + excluded) / total,
+    changeRatio: (reworded + excluded) / denom,
   };
 }
 

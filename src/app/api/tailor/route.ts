@@ -16,6 +16,11 @@ const bodySchema = z.object({
   jdPostedAt: z.string().optional(),
 });
 
+/**
+ * Streams the 3-pass tailoring pipeline as Server-Sent Events so the UI can
+ * show live step-by-step progress. Emits `progress` events per stage and a
+ * final `done` (or `error`) event.
+ */
 export async function POST(req: Request) {
   let json: unknown;
   try {
@@ -32,24 +37,44 @@ export async function POST(req: Request) {
     );
   }
 
-  try {
-    const result = await runTailorPipeline(parsed.data);
-    return NextResponse.json({
-      applicationId: result.applicationId,
-      resumeVersionId: result.resumeVersionId,
-      version: result.version,
-      company: result.company,
-      roleTitle: result.roleTitle,
-      analysis: result.analysis,
-      tailor: result.tailor,
-      html: result.html,
-      qa: result.qa,
-      diffs: result.diffs,
-      paths: result.paths,
-      costUSD: result.costUSD,
-    });
-  } catch (e) {
-    const message = e instanceof Error ? e.message : "Tailoring failed";
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (obj: unknown) =>
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+
+      try {
+        const result = await runTailorPipeline(parsed.data, (p) =>
+          send({ type: "progress", ...p }),
+        );
+        send({
+          type: "done",
+          applicationId: result.applicationId,
+          resumeVersionId: result.resumeVersionId,
+          version: result.version,
+          company: result.company,
+          roleTitle: result.roleTitle,
+          strategy: result.tailor.overall_strategy,
+          atsScore: result.qa.atsScore,
+          qaPassed: result.qa.passed,
+          costUSD: result.costUSD,
+        });
+      } catch (e) {
+        send({
+          type: "error",
+          message: e instanceof Error ? e.message : "Tailoring failed",
+        });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
 }

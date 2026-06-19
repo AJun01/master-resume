@@ -12,7 +12,14 @@ import {
 } from "@/lib/db/schema";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatusControl } from "@/components/applications/StatusControl";
-import { ApplicationResumePanel } from "@/components/applications/ApplicationResumePanel";
+import { ApplicationWorkspace } from "@/components/applications/ApplicationWorkspace";
+import { QaPanel } from "@/components/tailor/QaPanel";
+import { DiffPanel } from "@/components/tailor/DiffPanel";
+import { loadMaster } from "@/lib/master/validate";
+import { resolveTailor } from "@/lib/resume/resolve";
+import { rewordDiffs } from "@/lib/quality/diff-check";
+import { tailorResultSchema } from "@/lib/claude/tailor";
+import type { QaReport, WordDiff, TailorResponse } from "@/lib/ui/types";
 import { fmtDate, daysSince, scoreColor } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
@@ -68,13 +75,34 @@ export default async function ApplicationDetail({
   const analysis = analyses[0];
   const sinceApplied = daysSince(app.appliedAt);
 
+  // Re-derive the tailor QA report, strategy, diffs, and omissions from the
+  // stored Pass-2 result + QA report (no extra columns needed).
+  const qaReport = (latest?.qaReport as QaReport | null) ?? null;
+  let diffs: WordDiff[] = [];
+  let omissions: TailorResponse["tailor"]["omissions"] = [];
+  let strategy = "";
+  if (latest?.tailoredResult) {
+    const parsed = tailorResultSchema.safeParse(latest.tailoredResult);
+    if (parsed.success) {
+      strategy = parsed.data.overall_strategy ?? "";
+      omissions = parsed.data.omissions ?? [];
+      try {
+        const master = await loadMaster();
+        diffs = rewordDiffs(resolveTailor(master, parsed.data));
+      } catch {
+        diffs = [];
+      }
+    }
+  }
+
   return (
-    <div className="mx-auto max-w-6xl px-6 py-8">
+    <div className="mx-auto max-w-[1500px] px-6 py-6">
       <Link href="/applications" className="text-xs text-muted hover:underline">
         ← All applications
       </Link>
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+      {/* Header */}
+      <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">{app.company}</h1>
           <p className="text-sm text-muted">{app.roleTitle}</p>
@@ -103,104 +131,59 @@ export default async function ApplicationDetail({
         </div>
       )}
 
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Left: preview */}
-        <div className="lg:col-span-2">
+      {/* Two equal halves: resume preview (left) · everything else (right) */}
+      <div className="mt-6 grid grid-cols-1 items-start gap-8 lg:grid-cols-2">
+        {/* Left half: resume preview/editor, sticky and full-height */}
+        <div className="lg:sticky lg:top-6 lg:self-start">
           {latest && previewHtml ? (
-            <ApplicationResumePanel
+            <ApplicationWorkspace
               resumeVersionId={latest.id}
               initialHtml={previewHtml}
               version={latest.version}
+              qaPassed={latest.qaPassed}
             />
           ) : (
             <div className="rounded-md border border-line bg-surface p-6 text-sm text-muted">
               No rendered resume on disk.
             </div>
           )}
-
-          {/* Versions */}
-          {versions.length > 0 && (
-            <div className="mt-4">
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                Versions
-              </h2>
-              <div className="overflow-hidden rounded-md border border-line bg-surface text-sm">
-                <table className="w-full">
-                  <thead className="border-b border-line bg-canvas text-left text-xs uppercase text-muted">
-                    <tr>
-                      <th className="px-3 py-2">Version</th>
-                      <th className="px-3 py-2">ATS</th>
-                      <th className="px-3 py-2">Change</th>
-                      <th className="px-3 py-2">QA</th>
-                      <th className="px-3 py-2">PDF</th>
-                      <th className="px-3 py-2">Created</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {versions.map((v) => (
-                      <tr key={v.id} className="border-b border-line last:border-0">
-                        <td className="px-3 py-2">v{v.version}</td>
-                        <td className={`px-3 py-2 ${scoreColor(v.atsScore)}`}>
-                          {v.atsScore ?? "—"}
-                        </td>
-                        <td className="px-3 py-2 text-muted">
-                          {v.changeRatio != null
-                            ? `${Math.round(v.changeRatio * 100)}%`
-                            : "—"}
-                        </td>
-                        <td className="px-3 py-2">
-                          {v.qaPassed ? (
-                            <span className="text-accent">passed</span>
-                          ) : (
-                            <span className="text-danger">blocked</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-xs text-muted">
-                          {v.pdfPath ? "✓" : "—"}
-                        </td>
-                        <td className="px-3 py-2 text-xs text-muted">
-                          {fmtDate(v.createdAt)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Right: analysis + timeline + emails */}
+        {/* Right half: QA + strategy + diff + analysis + timeline + versions + emails */}
         <div className="space-y-6">
-          {analysis && (
-            <div className="rounded-md border border-line bg-surface p-4">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                JD Analysis
-              </h2>
-              <p className="mt-2 text-xs text-muted">
-                {analysis.seniority} · {analysis.roleArchetype}
-              </p>
-              <div className="mt-2">
-                <div className="text-xs font-medium">Must-have</div>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {analysis.mustHaveKeywords.map((k) => (
-                    <span
-                      key={k}
-                      className="rounded bg-canvas px-1.5 py-0.5 text-[11px]"
-                    >
-                      {k}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
+          {qaReport && <QaPanel qa={qaReport} />}
+
+          {strategy && (
+            <Panel title="Strategy">
+              <p className="text-sm">{strategy}</p>
+            </Panel>
           )}
 
-          <div className="rounded-md border border-line bg-surface p-4">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-              Status timeline
-            </h2>
-            <ol className="mt-2 space-y-2">
+          {(diffs.length > 0 || omissions.length > 0) && (
+            <DiffPanel diffs={diffs} omissions={omissions} />
+          )}
+
+          {analysis && (
+            <Panel title="JD Analysis">
+              <p className="text-xs text-muted">
+                {analysis.seniority} · {analysis.roleArchetype}
+              </p>
+              <div className="mt-2 text-xs font-medium">Must-have</div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {analysis.mustHaveKeywords.map((k) => (
+                  <span
+                    key={k}
+                    className="rounded bg-canvas px-1.5 py-0.5 text-[11px]"
+                  >
+                    {k}
+                  </span>
+                ))}
+              </div>
+            </Panel>
+          )}
+
+          <Panel title="Status timeline">
+            <ol className="space-y-2">
               {events.map((e) => (
                 <li key={e.id} className="text-sm">
                   <div className="flex items-center gap-2">
@@ -216,14 +199,58 @@ export default async function ApplicationDetail({
                 </li>
               ))}
             </ol>
-          </div>
+          </Panel>
+
+          {versions.length > 0 && (
+            <Panel title="Versions">
+              <div className="-mx-4 -mb-4 overflow-hidden border-t border-line text-sm">
+                <table className="w-full">
+                  <thead className="border-b border-line bg-canvas text-left text-xs uppercase text-muted">
+                    <tr>
+                      <th className="px-4 py-2">Ver</th>
+                      <th className="px-4 py-2">ATS</th>
+                      <th className="px-4 py-2">Change</th>
+                      <th className="px-4 py-2">QA</th>
+                      <th className="px-4 py-2">PDF</th>
+                      <th className="px-4 py-2">Created</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {versions.map((v) => (
+                      <tr key={v.id} className="border-b border-line last:border-0">
+                        <td className="px-4 py-2">v{v.version}</td>
+                        <td className={`px-4 py-2 ${scoreColor(v.atsScore)}`}>
+                          {v.atsScore ?? "—"}
+                        </td>
+                        <td className="px-4 py-2 text-muted">
+                          {v.changeRatio != null
+                            ? `${Math.round(v.changeRatio * 100)}%`
+                            : "—"}
+                        </td>
+                        <td className="px-4 py-2">
+                          {v.qaPassed ? (
+                            <span className="text-accent">passed</span>
+                          ) : (
+                            <span className="text-danger">blocked</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2 text-xs text-muted">
+                          {v.pdfPath ? "✓" : "—"}
+                        </td>
+                        <td className="px-4 py-2 text-xs text-muted">
+                          {fmtDate(v.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+          )}
 
           {emails.length > 0 && (
-            <div className="rounded-md border border-line bg-surface p-4">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                Linked emails
-              </h2>
-              <ul className="mt-2 space-y-2">
+            <Panel title="Linked emails">
+              <ul className="space-y-2">
                 {emails.map((m) => (
                   <li key={m.id} className="text-sm">
                     <div className="font-medium">{m.subject}</div>
@@ -237,10 +264,27 @@ export default async function ApplicationDetail({
                   </li>
                 ))}
               </ul>
-            </div>
+            </Panel>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function Panel({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-md border border-line bg-surface p-4">
+      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+        {title}
+      </h2>
+      {children}
     </div>
   );
 }

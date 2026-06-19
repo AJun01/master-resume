@@ -28,6 +28,33 @@ export interface TailorPipelineInput {
   jdPostedAt?: string;
 }
 
+export interface TailorProgress {
+  key: "analyze" | "tailor" | "render" | "qa" | "save";
+  label: string;
+  index: number;
+  total: number;
+}
+
+export type ProgressFn = (p: TailorProgress) => void;
+
+const PROGRESS_STEPS: { key: TailorProgress["key"]; label: string }[] = [
+  { key: "analyze", label: "Analyzing the job description" },
+  { key: "tailor", label: "Selecting & aligning bullets to the JD" },
+  { key: "render", label: "Rendering the resume" },
+  { key: "qa", label: "Running QA & ATS checks" },
+  { key: "save", label: "Saving the tailored version" },
+];
+
+function makeReporter(onProgress?: ProgressFn) {
+  const total = PROGRESS_STEPS.length;
+  return (key: TailorProgress["key"]) => {
+    if (!onProgress) return;
+    const index = PROGRESS_STEPS.findIndex((s) => s.key === key) + 1;
+    const step = PROGRESS_STEPS[index - 1];
+    onProgress({ key, label: step.label, index, total });
+  };
+}
+
 export interface TailorPipelineResult {
   applicationId: string;
   resumeVersionId: string;
@@ -52,10 +79,13 @@ export interface TailorPipelineResult {
  */
 export async function runTailorPipeline(
   input: TailorPipelineInput,
+  onProgress?: ProgressFn,
 ): Promise<TailorPipelineResult> {
+  const report = makeReporter(onProgress);
   const master = await loadMaster();
 
   // ---- Pass 1: JD analysis ----
+  report("analyze");
   const { analysis, promptVersion: jdPromptVer, usage: u1 } = await analyzeJd(
     input.jdText,
   );
@@ -69,15 +99,18 @@ export async function runTailorPipeline(
   ).trim();
 
   // ---- Pass 2: conservative tailor ----
+  report("tailor");
   const { result: tailor, promptVersion: tailorPromptVer, usage: u2 } =
     await tailorResume(master, input.jdText, analysis);
 
   // ---- Resolve + render ----
+  report("render");
   const resume = resolveTailor(master, tailor);
   const html = await renderResumeHtml(resume);
   const txt = renderResumeText(resume);
 
   // ---- Pass 3: QA gate ----
+  report("qa");
   const qa = runQaGate({ master, resume, html, analysis });
   const diffs = rewordDiffs(resume);
 
@@ -87,6 +120,7 @@ export async function runTailorPipeline(
   });
 
   // ---- Upsert application (company+role unique → version bump) ----
+  report("save");
   const companyNorm = normalize(company);
   const roleNorm = normalize(roleTitle);
 

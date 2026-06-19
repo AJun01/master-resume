@@ -1,0 +1,85 @@
+# CLAUDE.md
+
+Guidance for working in this repo. The project is **Resume Tailor** (`resume-tailor`, v1.0.0): a single-user, local-first Next.js app that does **conservative micro-tuning** of a resume against a job description (JD), with ATS/HR quality gates, application tracking, and Gmail-driven status automation.
+
+## Core principle (read this first)
+
+The baseline resume (`resume.html`) already earns interviews **without** tailoring, so its wording, metrics, density, and layout are **verified assets**. The system makes minimal, surgical edits — it never rewrites a working resume into generic AI prose.
+
+- Baseline is the default; every bullet defaults to its master text. Changes require a JD-cited reason.
+- Change budget: at most ~30% of bullets may be reworded/excluded. Exceeding it is a QA **blocker**.
+- Diff-first: output is a reviewable change-set, not a fresh document.
+- Facts are protected: numbers/metrics must survive verbatim; fabrication is a blocker.
+- The `resolve` step **enforces** these guarantees even if the model drifts (keep/reorder forced back to verbatim master text; skills forced to a permutation of master items).
+
+When editing tailoring logic, preserve this conservatism — don't loosen the gates to make output "look better."
+
+## Source-of-truth files
+
+- `master.json` — **content SOT**: bullets, facts, metrics, keywords, bold terms. Text stays in sync with `resume.html`. Validated by Zod (`src/lib/master/schema.ts`) on every load; a malformed edit fails fast.
+- `resume.html` + `style.css` — **visual SOT**: DOM structure, layout, print rules. The renderer injects content into this exact structure.
+
+## Architecture: three-pass pipeline
+
+Orchestrated in `src/lib/tailor/pipeline.ts` (`runTailorPipeline`):
+
+1. **Pass 1 — JD Analyzer** (`src/lib/ats/jd-analyzer.ts`, Claude): keywords (must/nice), seniority, role archetype, title suggestion.
+2. **Pass 2 — Conservative Tailor** (`src/lib/claude/tailor.ts`, Claude): produces a keep/reorder/reword/exclude diff.
+3. **Resolve** (`src/lib/resume/resolve.ts`): enforces verbatim-keep and skills-permutation guarantees.
+4. **Render** (`src/lib/resume/render.ts`): SSOT HTML + ATS-debug plain text.
+5. **Pass 3 — QA Gate** (`src/lib/ats/validate.ts`, `runQaGate`): aggregates findings from sub-gates; **one blocker fails the gate and blocks PDF export**. Sub-gates:
+   - `ats/score.ts` + `ats/format-lint.ts` — keyword coverage / format safety
+   - `quality/fact-check.ts` — metric grounding (fabrication = blocker)
+   - `quality/diff-check.ts` — change budget / over-tuning
+   - `quality/hr-lint.ts` — passive voice, cliché, keyword stuffing
+   - `resume/visual-lint.ts` — structure, density, bold fidelity
+6. **Persist** to SQLite + write artifacts to `output/resumes/`. **PDF is generated lazily on export** (`src/lib/resume/pdf.ts`, puppeteer) and gated on QA passing.
+
+QA findings use `src/lib/qa/types.ts` — severities `blocker | warning | info`. Only blockers fail the gate.
+
+## Tech stack
+
+- **Next.js 15** App Router (`src/app/`) — pages + API routes. TypeScript + Tailwind.
+- **SQLite** via **Drizzle ORM** (`src/lib/db/`). Schema in `src/lib/db/schema.ts`; tables auto-create on boot (or `npm run db:push`).
+- **@anthropic-ai/sdk** — **server-side only**; the API key must never reach the browser. Client wrapper: `src/lib/claude/client.ts`. Default model from `ANTHROPIC_MODEL` env, falls back to `claude-sonnet-4-20250514`. `temperature` is intentionally omitted (newer models reject it).
+- **googleapis** — Gmail OAuth + read-only polling (`src/lib/gmail/`).
+- **puppeteer** — text-based PDF generation from SSOT HTML.
+
+## Data model (`src/lib/db/schema.ts`)
+
+- `applications` — one row per company+role (unique on normalized company+role; re-tailoring bumps a version). Tracks status, `variant` (`baseline` vs `tailored`, for measuring lift), `referralSource`, ATS score, `changeRatio`.
+- `resumeVersions` — each tailor run; stores `tailoredResult`, `qaReport`, paths, `qaPassed`, `isFinal`.
+- `jdAnalyses` — Pass 1 output per application.
+- `statusEvents` — full status-transition timeline; `source` = `manual | gmail | system`.
+- `emailEvents` — parsed recruiting emails; `matchState` = `unmatched | matched | auto_applied | needs_review | ignored`.
+- `settings` — key/value (e.g. Gmail tokens).
+
+Status constants live in the client-safe `src/lib/applications/status-meta.ts` (re-exported from schema). Use those — don't hardcode status strings.
+
+## Conventions
+
+- **Prompts are versioned** under `src/lib/claude/prompts/*-v1.ts`; the pipeline records `promptVersion` on each resume version. Add a new `-vN` file rather than mutating an existing prompt.
+- IDs via `newId(prefix)` and normalization via `normalize()` in `src/lib/util/id.ts`.
+- Keep client/server boundaries strict: anything touching the Anthropic key, Drizzle, or `node:fs` is server-only.
+- `src/lib/` is the logic core (organized by domain: `ats`, `claude`, `quality`, `resume`, `gmail`, `db`, `applications`); `src/components/` and `src/app/` are the UI.
+
+## Commands
+
+```
+npm run dev          # dev server → http://localhost:3000
+npm run build        # production build
+npm run lint
+npm run db:push      # sync Drizzle schema (optional; tables auto-create)
+npm run db:backup    # WAL-safe binary backup → data/backups/ (keeps last 20)
+npm run db:snapshot  # portable JSON snapshot → data/snapshots/
+npm run db:checkpoint# fold WAL into app.db
+npm run db:restore -- <file>   # restore JSON or binary backup (takes safety backup first)
+```
+
+## Data & durability (local-only)
+
+App data lives in `data/app.db` and persists across restarts. Generated resumes live in `output/resumes/{YYYY-MM-DD}_{Company}_{Role}/`. Both are **git-ignored** — they're local runtime state and must never be committed (`.gitignore` excludes all of `/data/` and `/output/`). Durability: WAL journal + `synchronous=FULL`, auto-checkpoint, graceful-shutdown checkpoint, and an auto-backup on boot.
+
+## Setup notes
+
+Requires `ANTHROPIC_API_KEY` in `.env` (Gmail vars optional until used — `GOOGLE_CLIENT_ID/SECRET`, redirect `http://localhost:3000/api/gmail/callback`). Never commit `.env`.

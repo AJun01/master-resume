@@ -1,4 +1,55 @@
+import type { Browser, LaunchOptions } from "puppeteer";
 import type { QaFinding } from "../qa/types";
+
+/**
+ * Launch a headless Chrome for PDF rendering.
+ *
+ * Puppeteer normally downloads a pinned Chrome build into its cache during
+ * `npm install`. If that download was skipped or failed the bundled browser is
+ * missing and `launch()` throws "Could not find Chrome (ver. …)". To keep the
+ * local tool working without forcing a ~150MB download, we fall back to a
+ * Google Chrome that's already installed on the machine (`channel: "chrome"`)
+ * before giving up with an actionable error.
+ */
+async function launchBrowser(): Promise<Browser> {
+  // Lazy import keeps puppeteer out of the edge/client bundle.
+  const puppeteer = (await import("puppeteer")).default;
+  const baseOpts: LaunchOptions = {
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox"],
+  };
+
+  // Allow an explicit override for non-standard installs.
+  const explicit = process.env.PUPPETEER_EXECUTABLE_PATH;
+  if (explicit) {
+    return puppeteer.launch({ ...baseOpts, executablePath: explicit });
+  }
+
+  try {
+    // Preferred: puppeteer's own managed (bundled) Chrome.
+    return await puppeteer.launch(baseOpts);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const missingBrowser =
+      msg.includes("Could not find Chrome") ||
+      msg.includes("Could not find expected browser") ||
+      msg.includes("Browser was not found");
+    if (!missingBrowser) throw err;
+
+    try {
+      // Fallback: a system-installed Google Chrome (stable channel).
+      return await puppeteer.launch({ ...baseOpts, channel: "chrome" });
+    } catch {
+      throw new Error(
+        "PDF export needs a Chrome browser but none was found. Run " +
+          "`npx puppeteer browsers install chrome` in the project directory, " +
+          "or install Google Chrome and retry. You can also point " +
+          "PUPPETEER_EXECUTABLE_PATH at an existing Chrome binary.\n" +
+          `Original error: ${msg}`,
+      );
+    }
+  }
+}
 
 /**
  * Render the SSOT HTML to a text-based A4 PDF using puppeteer, and measure
@@ -10,12 +61,7 @@ export async function htmlToPdf(html: string): Promise<{
   pageCount: number;
   findings: QaFinding[];
 }> {
-  // Lazy import keeps puppeteer out of the edge/client bundle.
-  const puppeteer = (await import("puppeteer")).default;
-  const browser = await puppeteer.launch({
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-  });
+  const browser = await launchBrowser();
 
   try {
     const page = await browser.newPage();

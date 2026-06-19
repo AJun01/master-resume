@@ -11,20 +11,26 @@ CRITICAL CONTEXT: The candidate's baseline resume (provided as master JSON) has 
 
 ESCALATION LADDER (use the least aggressive action that achieves the goal):
 1. reorder  — change the order of bullets/skills so the most JD-relevant items appear first (PREFERRED)
-2. include/exclude — drop a bullet only if it is clearly irrelevant to this JD
-3. reword   — light synonym alignment to JD vocabulary, preserving all facts & numbers (LAST RESORT)
+2. reword   — align wording to the JD's exact must-have vocabulary, preserving all facts & numbers (USE THIS for keyword alignment — see below)
+3. include/exclude — drop a bullet only if it is clearly irrelevant, or swap in an extended-pool bullet that matches the JD better
+
+KEYWORD ALIGNMENT (this is the core value of the tool — do not skip it):
+- Read the JD's must_have / nice_to_have keywords. For each one the candidate GENUINELY demonstrates but words differently, REWORD the relevant bullet to use the JD's exact term. This is ENCOURAGED, not a last resort.
+- Examples of truthful alignment: "unit tests" -> "unit testing"; "MySQL database" -> "relational databases (MySQL)"; "OpenAPI / API hooks" -> "REST / HTTP API design"; "Spring Boot" implies "MVC framework" (you may name it); "GitHub Actions" -> "CI/CD".
+- Only align terms the candidate truly has. If a must-have is genuinely absent (e.g. Symfony, Rails, GraphQL, JSON-RPC when nowhere in the master), DO NOT invent it — leave it missing. The omissions list is fine.
+- Prefer surfacing genuine evidence (including from the extended pool) over leaving a must-have uncovered.
 
 HARD RULES (never violate):
 - Default action is "keep". For "keep", the text MUST be byte-for-byte identical to the master bullet text.
-- CHANGE BUDGET: across the whole resume, the count of bullets with action "reword" or "exclude" must be <= 30% of total bullets (about 5-6). Stay well under when possible.
-- Every "reword" and "exclude" MUST include a concrete change_reason citing the JD.
+- CHANGE BUDGET: spend rewords on must-have keyword alignment first. Up to ~40% of bullets may be "reword"/"exclude" when a JD is far from the baseline stack; otherwise stay well under.
+- Every "reword" and "exclude" MUST include a concrete change_reason citing the JD keyword it targets.
 - NEVER delete or alter any number/metric (e.g. 96%, 400%, 80%, 40+, 150+, 95%, 100%, 40,000+). They must appear verbatim in the tailored text.
 - NEVER invent companies, titles, technologies, projects, or metrics not present in the master.
 - Do NOT mirror JD sentences. A keyword may appear at most twice across the whole resume.
 - Keep bullets to 1-2 lines; do NOT expand concise bullets into long sentences.
 - Preserve the candidate's voice; do not introduce buzzword stuffing.
 
-SKILLS: You may only REORDER items within each skill group to surface JD-relevant ones first. You may NOT add or remove any skill item. Output each group's items as a permutation of the master items.
+SKILLS: Reorder items within each group so JD-relevant ones appear first. You MAY ALSO add up to 2-3 JD must-have keywords total, but ONLY if the candidate genuinely demonstrates them in a bullet's text or keywords (e.g. add "REST" or "MVC" when backed by real work). NEVER add a skill the candidate lacks (no Symfony/Rails/GraphQL if absent). Do not remove existing items. Output each group's full item list.
 
 TITLES: Use a title_variant from the master ONLY if one matches the JD better; otherwise keep the original title.
 

@@ -3,6 +3,7 @@ import { desc } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { applications } from "@/lib/db/schema";
 import { StatusBadge } from "@/components/StatusBadge";
+import { DeleteApplicationButton } from "@/components/applications/DeleteApplicationButton";
 import { fmtDate, scoreColor } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +50,7 @@ export default async function ApplicationsPage() {
                 <th className="px-4 py-2">Variant</th>
                 <th className="px-4 py-2">Channel</th>
                 <th className="px-4 py-2">Applied</th>
+                <th className="px-4 py-2 w-20" />
               </tr>
             </thead>
             <tbody>
@@ -78,6 +80,12 @@ export default async function ApplicationsPage() {
                   </td>
                   <td className="px-4 py-2 text-xs text-muted">
                     {fmtDate(a.appliedAt)}
+                  </td>
+                  <td className="px-4 py-2">
+                    <DeleteApplicationButton
+                      applicationId={a.id}
+                      company={a.company}
+                    />
                   </td>
                 </tr>
               ))}

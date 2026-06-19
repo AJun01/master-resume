@@ -52,7 +52,7 @@ export const RESUME_BASELINE: ResumeBaseline = {
   avgBoldPerBullet: 3,
   boldPerBulletRange: { min: 1, max: 6 },
   maxKeywordRepeat: 2,
-  changeBudgetRatio: 0.3,
+  changeBudgetRatio: 0.4,
   work: {
     entries: 3,
     bulletsPerEntry: [5, 5, 4],

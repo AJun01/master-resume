@@ -1,11 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
-import type { TailorResponse } from "@/lib/ui/types";
-import { QaPanel } from "@/components/tailor/QaPanel";
-import { DiffPanel } from "@/components/tailor/DiffPanel";
-import { ResumeEditor } from "@/components/resume/ResumeEditor";
 
 const REFERRAL_OPTIONS = [
   { value: "direct", label: "Direct apply" },
@@ -13,6 +9,25 @@ const REFERRAL_OPTIONS = [
   { value: "recruiter", label: "Recruiter" },
   { value: "linkedin_easy_apply", label: "LinkedIn Easy Apply" },
 ];
+
+const STEPS: { key: string; label: string }[] = [
+  { key: "analyze", label: "Analyzing the job description" },
+  { key: "tailor", label: "Selecting & aligning bullets to the JD" },
+  { key: "render", label: "Rendering the resume" },
+  { key: "qa", label: "Running QA & ATS checks" },
+  { key: "save", label: "Saving the tailored version" },
+];
+
+interface DoneResult {
+  applicationId: string;
+  version: number;
+  company: string;
+  roleTitle: string;
+  strategy: string;
+  atsScore: number;
+  qaPassed: boolean;
+  costUSD: number;
+}
 
 export default function TailorPage() {
   const [jdText, setJdText] = useState("");
@@ -23,32 +38,23 @@ export default function TailorPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<TailorResponse | null>(null);
-
-  const [checks, setChecks] = useState({
-    ats: false,
-    blockers: false,
-    firstBullet: false,
-    filename: false,
-    channel: false,
-  });
-  const [exporting, setExporting] = useState(false);
-  const [exportMsg, setExportMsg] = useState<string | null>(null);
-  const [currentHtml, setCurrentHtml] = useState<string>("");
-
-  const handleHtmlChange = useCallback((html: string) => {
-    setCurrentHtml(html);
-  }, []);
+  const [activeStep, setActiveStep] = useState(-1);
+  const [result, setResult] = useState<DoneResult | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   async function runTailor() {
     setError(null);
     setResult(null);
-    setExportMsg(null);
+    setActiveStep(-1);
     if (jdText.trim().length < 20) {
       setError("Paste a fuller job description first.");
       return;
     }
     setLoading(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       const res = await fetch("/api/tailor", {
         method: "POST",
@@ -60,73 +66,76 @@ export default function TailorPage() {
           referralSource,
           jdUrl: jdUrl || undefined,
         }),
+        signal: controller.signal,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Tailoring failed");
-      const tailored = data as TailorResponse;
-      setResult(tailored);
-      setCurrentHtml(tailored.html);
-      setChecks({
-        ats: false,
-        blockers: data.qa.passed,
-        firstBullet: false,
-        filename: false,
-        channel: referralSource !== "direct",
-      });
+
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Tailoring failed");
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const chunks = buffer.split("\n\n");
+        buffer = chunks.pop() ?? "";
+        for (const chunk of chunks) {
+          const line = chunk.trim();
+          if (!line.startsWith("data:")) continue;
+          const evt = JSON.parse(line.slice(5).trim());
+
+          if (evt.type === "progress") {
+            setActiveStep(evt.index - 1);
+          } else if (evt.type === "done") {
+            setActiveStep(STEPS.length);
+            setResult(evt as DoneResult);
+          } else if (evt.type === "error") {
+            throw new Error(evt.message || "Tailoring failed");
+          }
+        }
+      }
     } catch (e) {
+      if ((e as Error).name === "AbortError") return;
       setError(e instanceof Error ? e.message : "Tailoring failed");
     } finally {
       setLoading(false);
-    }
-  }
-
-  const allChecked = Object.values(checks).every(Boolean);
-
-  async function exportPdf(force: boolean) {
-    if (!result) return;
-    setExporting(true);
-    setExportMsg(null);
-    try {
-      const res = await fetch("/api/export", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          resumeVersionId: result.resumeVersionId,
-          html: currentHtml || result.html,
-          force,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Export failed");
-      setExportMsg(
-        `PDF saved (${data.pageCount} page${data.pageCount > 1 ? "s" : ""}): ${data.pdfPath}`,
-      );
-    } catch (e) {
-      setExportMsg(e instanceof Error ? e.message : "Export failed");
-    } finally {
-      setExporting(false);
+      abortRef.current = null;
     }
   }
 
   return (
-    <div className="grid grid-cols-1 gap-0 lg:grid-cols-2">
-      {/* ---------------- Left: inputs ---------------- */}
-      <section className="flex h-[calc(100vh-53px)] flex-col overflow-auto border-r border-line p-5 scroll-thin">
-        <h1 className="text-sm font-semibold uppercase tracking-wide text-muted">
-          Job Description
-        </h1>
-        <textarea
-          value={jdText}
-          onChange={(e) => setJdText(e.target.value)}
-          placeholder="Paste the full job description here…"
-          className="mt-2 min-h-[280px] flex-1 resize-none rounded border border-line bg-surface p-3 text-sm leading-relaxed focus:border-accent focus:outline-none"
-        />
+    <div className="mx-auto max-w-2xl px-6 py-10">
+      <h1 className="text-lg font-semibold">Tailor a resume</h1>
+      <p className="mt-1 text-sm text-muted">
+        Paste a job description. Your verified baseline is kept by default and
+        only aligned to what the JD clearly warrants. Review, edit, and export
+        on the application page.
+      </p>
 
-        <div className="mt-4 grid grid-cols-2 gap-3">
+      <div className="mt-6 space-y-4">
+        <label className="block">
+          <span className="mb-1 block text-xs text-muted">Job description</span>
+          <textarea
+            value={jdText}
+            onChange={(e) => setJdText(e.target.value)}
+            disabled={loading}
+            placeholder="Paste the full job description here…"
+            className="min-h-[240px] w-full resize-y rounded border border-line bg-surface p-3 text-sm leading-relaxed focus:border-accent focus:outline-none disabled:opacity-60 scroll-thin"
+          />
+        </label>
+
+        <div className="grid grid-cols-2 gap-3">
           <Field label="Company (optional)">
             <input
               value={company}
               onChange={(e) => setCompany(e.target.value)}
+              disabled={loading}
               placeholder="auto-detected from JD"
               className="input"
             />
@@ -135,6 +144,7 @@ export default function TailorPage() {
             <input
               value={roleTitle}
               onChange={(e) => setRoleTitle(e.target.value)}
+              disabled={loading}
               placeholder="auto-detected from JD"
               className="input"
             />
@@ -143,6 +153,7 @@ export default function TailorPage() {
             <select
               value={referralSource}
               onChange={(e) => setReferralSource(e.target.value)}
+              disabled={loading}
               className="input"
             >
               {REFERRAL_OPTIONS.map((o) => (
@@ -156,158 +167,133 @@ export default function TailorPage() {
             <input
               value={jdUrl}
               onChange={(e) => setJdUrl(e.target.value)}
+              disabled={loading}
               placeholder="https://…"
               className="input"
             />
           </Field>
         </div>
 
-        <button
-          onClick={runTailor}
-          disabled={loading}
-          className="mt-4 rounded bg-accent px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-        >
-          {loading ? "Tailoring… (~20-40s, 2 Claude calls)" : "Tailor Resume"}
-        </button>
+        {!result && (
+          <button
+            onClick={runTailor}
+            disabled={loading}
+            className="w-full rounded bg-accent px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+          >
+            {loading ? "Tailoring…" : "Tailor Resume"}
+          </button>
+        )}
 
         {error && (
-          <div className="mt-3 rounded border-l-2 border-danger bg-danger/5 px-3 py-2 text-sm text-danger">
+          <div className="rounded border-l-2 border-danger bg-danger/5 px-3 py-2 text-sm text-danger">
             {error}
           </div>
         )}
-        {result && (
-          <div className="mt-3 text-xs text-muted">
-            {result.company} · {result.roleTitle} · v{result.version} · est. $
-            {result.costUSD.toFixed(3)} ·{" "}
-            <Link
-              href={`/applications/${result.applicationId}`}
-              className="text-accent underline"
-            >
-              open application
-            </Link>
-          </div>
-        )}
 
-        <style jsx>{`
-          :global(.input) {
-            width: 100%;
-            border: 1px solid var(--border);
-            border-radius: 4px;
-            padding: 6px 10px;
-            font-size: 13px;
-            background: var(--surface);
-          }
-          :global(.input:focus) {
-            outline: none;
-            border-color: var(--accent);
-          }
-        `}</style>
-      </section>
-
-      {/* ---------------- Right: results ---------------- */}
-      <section className="flex h-[calc(100vh-53px)] flex-col overflow-auto p-5 scroll-thin">
-        {!result && (
-          <div className="m-auto max-w-sm text-center text-sm text-muted">
-            <p className="font-medium text-ink">Conservative micro-tuning</p>
-            <p className="mt-2">
-              Your baseline resume is treated as a verified asset. The tailor
-              keeps it by default and only adjusts what the JD clearly warrants —
-              every change is shown with a reason.
-            </p>
-          </div>
-        )}
-
-        {result && (
-          <div className="space-y-4">
-            <QaPanel qa={result.qa} />
-
-            {result.tailor.overall_strategy && (
-              <div className="rounded-md border border-line bg-surface p-4 text-sm">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  Strategy
-                </h3>
-                <p className="mt-1">{result.tailor.overall_strategy}</p>
-                {result.analysis.company_one_liner && (
-                  <p className="mt-2 text-xs text-muted">
-                    {result.analysis.company_one_liner} ·{" "}
-                    {result.analysis.seniority} · {result.analysis.role_archetype}
-                  </p>
-                )}
-              </div>
-            )}
-
-            <DiffPanel
-              diffs={result.diffs}
-              omissions={result.tailor.omissions}
-            />
-
-            <ResumeEditor
-              resumeVersionId={result.resumeVersionId}
-              initialHtml={result.html}
-              onHtmlChange={handleHtmlChange}
-            />
-
-            {/* Pre-submit checklist */}
-            <div className="rounded-md border border-line bg-surface p-4">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                Before you apply
-              </h3>
-              <div className="mt-2 space-y-1.5 text-sm">
-                <Check
-                  checked={checks.ats}
-                  onChange={(v) => setChecks((c) => ({ ...c, ats: v }))}
-                  label={`ATS score ${result.qa.atsScore} reviewed (≥70 ideal)`}
-                />
-                <Check
-                  checked={checks.blockers}
-                  onChange={(v) => setChecks((c) => ({ ...c, blockers: v }))}
-                  label={
-                    result.qa.passed
-                      ? "No QA blockers"
-                      : "QA blockers acknowledged (override needed)"
-                  }
-                />
-                <Check
-                  checked={checks.firstBullet}
-                  onChange={(v) =>
-                    setChecks((c) => ({ ...c, firstBullet: v }))
-                  }
-                  label="Checked the first bullet of the most recent role"
-                />
-                <Check
-                  checked={checks.filename}
-                  onChange={(v) => setChecks((c) => ({ ...c, filename: v }))}
-                  label="Filename / company / role correct"
-                />
-                <Check
-                  checked={checks.channel}
-                  onChange={(v) => setChecks((c) => ({ ...c, channel: v }))}
-                  label="Application channel set (referral noted if any)"
-                />
-              </div>
-
-              <div className="mt-3 flex items-center gap-3">
-                <button
-                  onClick={() => exportPdf(!result.qa.passed)}
-                  disabled={exporting || !allChecked}
-                  className="rounded bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-                >
-                  {exporting ? "Generating PDF…" : "Export PDF"}
-                </button>
-                {!result.qa.passed && (
-                  <span className="text-xs text-danger">
-                    Export will force past QA blockers.
+        {/* Progress stepper */}
+        {(loading || result) && (
+          <ol className="mt-2 space-y-2.5 rounded-md border border-line bg-surface p-4">
+            {STEPS.map((step, i) => {
+              const state =
+                activeStep > i || result
+                  ? "done"
+                  : activeStep === i
+                    ? "active"
+                    : "pending";
+              return (
+                <li key={step.key} className="flex items-center gap-3 text-sm">
+                  <StepDot state={state} />
+                  <span
+                    className={
+                      state === "pending"
+                        ? "text-muted"
+                        : state === "active"
+                          ? "font-medium text-ink"
+                          : "text-muted line-through decoration-line"
+                    }
+                  >
+                    {step.label}
                   </span>
-                )}
-              </div>
-              {exportMsg && (
-                <p className="mt-2 break-all text-xs text-muted">{exportMsg}</p>
-              )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+
+        {/* Done card */}
+        {result && (
+          <div className="rounded-md border border-line bg-surface p-5 text-center">
+            <div className="text-sm font-medium text-ink">
+              Tailoring complete
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              {result.company} · {result.roleTitle} · v{result.version} · ATS{" "}
+              {result.atsScore} · {result.qaPassed ? "QA passed" : "QA blocked"}{" "}
+              · est. ${result.costUSD.toFixed(3)}
+            </p>
+            {result.strategy && (
+              <p className="mx-auto mt-3 max-w-md text-left text-xs text-muted">
+                {result.strategy}
+              </p>
+            )}
+            <div className="mt-4 flex items-center justify-center gap-3">
+              <Link
+                href={`/applications/${result.applicationId}`}
+                className="rounded bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
+              >
+                Go to this application →
+              </Link>
+              <button
+                onClick={() => {
+                  setResult(null);
+                  setActiveStep(-1);
+                  setJdText("");
+                }}
+                className="rounded border border-line px-4 py-2 text-sm hover:bg-canvas"
+              >
+                Tailor another
+              </button>
             </div>
           </div>
         )}
-      </section>
+      </div>
+
+      <style jsx>{`
+        :global(.input) {
+          width: 100%;
+          border: 1px solid var(--border);
+          border-radius: 4px;
+          padding: 6px 10px;
+          font-size: 13px;
+          background: var(--surface);
+        }
+        :global(.input:focus) {
+          outline: none;
+          border-color: var(--accent);
+        }
+      `}</style>
     </div>
+  );
+}
+
+function StepDot({ state }: { state: "pending" | "active" | "done" }) {
+  if (state === "done") {
+    return (
+      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent text-[10px] text-white">
+        ✓
+      </span>
+    );
+  }
+  if (state === "active") {
+    return (
+      <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent/40" />
+        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-accent" />
+      </span>
+    );
+  }
+  return (
+    <span className="h-4 w-4 shrink-0 rounded-full border border-line bg-canvas" />
   );
 }
 
@@ -322,28 +308,6 @@ function Field({
     <label className="block">
       <span className="mb-1 block text-xs text-muted">{label}</span>
       {children}
-    </label>
-  );
-}
-
-function Check({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-}) {
-  return (
-    <label className="flex cursor-pointer items-start gap-2">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5"
-      />
-      <span>{label}</span>
     </label>
   );
 }

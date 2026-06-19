@@ -1,5 +1,5 @@
 import type { Master, MasterBullet } from "../master/schema";
-import { bulletIndex } from "../master/validate";
+import { allBullets, bulletIndex } from "../master/validate";
 import type { TailorResult, TailoredBullet } from "../claude/tailor";
 
 /**
@@ -22,6 +22,8 @@ export interface ResolvedBulletDecision {
   changeReason: string;
   included: boolean;
   section: "experience" | "project";
+  /** false = extended-pool bullet (not part of the verified baseline). */
+  defaultInclude: boolean;
 }
 
 export interface ResolvedExperience {
@@ -60,11 +62,66 @@ function datesOf(start: string, end: string): string {
   return `${start} - ${end}`;
 }
 
-function isPermutation(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
-  const sa = [...a].sort();
-  const sb = [...b].sort();
-  return sa.every((x, i) => x === sb[i]);
+/**
+ * Lowercased blob of every curated master signal (skill items, bullet
+ * keywords/bold terms/facts, and bullet text). Used to verify that any skill
+ * item the tailor wants to ADD is genuinely backed by the candidate's history
+ * — surfacing a real skill under a JD's preferred term, never fabricating one.
+ */
+function buildBackingBlob(master: Master): string {
+  const parts: string[] = [];
+  for (const group of Object.values(master.skills)) parts.push(...group.items);
+  for (const { bullet } of allBullets(master)) {
+    parts.push(bullet.text, ...bullet.keywords, ...bullet.bold_keywords, ...bullet.facts);
+  }
+  return parts.join(" \u0001 ").toLowerCase();
+}
+
+/** Cap on how many backed skill additions the tailor may introduce per group. */
+const MAX_SKILL_ADDITIONS_PER_GROUP = 3;
+
+/**
+ * Resolve a proposed skill ordering: keep every master item (reordered to the
+ * model's preference), and allow a small number of additions that are backed by
+ * the candidate's actual experience. Anything unbacked is dropped.
+ */
+function resolveSkillItems(
+  original: string[],
+  proposed: string[] | undefined,
+  backingBlob: string,
+): string[] {
+  if (!proposed || proposed.length === 0) return original;
+
+  const byLower = new Map(original.map((i) => [i.toLowerCase(), i]));
+  const result: string[] = [];
+  const used = new Set<string>();
+  let additions = 0;
+
+  for (const p of proposed) {
+    const pl = p.trim().toLowerCase();
+    if (!pl) continue;
+    const orig = byLower.get(pl);
+    if (orig) {
+      if (!used.has(pl)) {
+        result.push(orig);
+        used.add(pl);
+      }
+    } else if (
+      additions < MAX_SKILL_ADDITIONS_PER_GROUP &&
+      backingBlob.includes(pl)
+    ) {
+      result.push(p.trim());
+      used.add(pl);
+      additions++;
+    }
+  }
+
+  // Never lose a master skill the model forgot to echo back.
+  for (const item of original) {
+    if (!used.has(item.toLowerCase())) result.push(item);
+  }
+
+  return result;
 }
 
 function resolveBulletText(
@@ -103,16 +160,17 @@ export function resolveTailor(
   const idx = bulletIndex(master);
   const allDecisions: ResolvedBulletDecision[] = [];
 
-  // ----- Skills: enforce permutation of master items -----
+  // ----- Skills: reorder + allow backed additions, never lose master items ---
+  const backingBlob = buildBackingBlob(master);
   const skills: ResolvedSkillGroup[] = Object.entries(master.skills).map(
-    ([key, group]) => {
-      const proposed = tailor.skills_order?.[key];
-      const items =
-        proposed && isPermutation(proposed, group.items)
-          ? proposed
-          : group.items;
-      return { label: group.label, items };
-    },
+    ([key, group]) => ({
+      label: group.label,
+      items: resolveSkillItems(
+        group.items,
+        tailor.skills_order?.[key],
+        backingBlob,
+      ),
+    }),
   );
 
   // ----- Experience: master order of entries, model order of bullets -----
@@ -159,17 +217,21 @@ export function resolveTailor(
         changeReason: fallback.change_reason ?? "",
         included: include && action !== "exclude",
         section: "experience",
+        defaultInclude: m.default_include !== false,
       };
     });
 
     allDecisions.push(...decisions);
-    if (include) {
+    const includedBullets = decisions.filter((d) => d.included);
+    // Skip entries with no surviving bullets (e.g. an extended-only entry the
+    // tailor chose not to pull in) — never render an empty title-only block.
+    if (include && includedBullets.length > 0) {
       experience.push({
         company: exp.company,
         location: exp.location,
         title,
         dates: datesOf(exp.start, exp.end),
-        bullets: decisions.filter((d) => d.included),
+        bullets: includedBullets,
       });
     }
   }
@@ -213,18 +275,20 @@ export function resolveTailor(
         changeReason: fallback.change_reason ?? "",
         included: include && action !== "exclude",
         section: "project",
+        defaultInclude: m.default_include !== false,
       };
     });
 
     allDecisions.push(...decisions);
-    if (include) {
+    const includedBullets = decisions.filter((d) => d.included);
+    if (include && includedBullets.length > 0) {
       projects.push({
         id: proj.id,
         name: proj.name,
         techDisplay: proj.tech_display ?? proj.stack.join(", "),
         githubUrl: proj.github_url,
         summary: proj.summary,
-        bullets: decisions.filter((d) => d.included),
+        bullets: includedBullets,
       });
     }
   }
