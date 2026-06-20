@@ -12,6 +12,7 @@ import { analyzeJd, type JdAnalysis } from "../ats/jd-analyzer";
 import { tailorResume, type TailorResult } from "../claude/tailor";
 import type { TailorFeedback } from "../claude/prompts/tailor-v2";
 import { resolveTailor, type ResolvedResume } from "../resume/resolve";
+import { enforceDensityBudget } from "../resume/density";
 import { renderResumeHtml, renderResumeText } from "../resume/render";
 import { runQaGate } from "../ats/validate";
 import { rewordDiffs, type WordDiff } from "../quality/diff-check";
@@ -21,10 +22,12 @@ import { newId, normalize } from "../util/id";
 import type { QaReport } from "../qa/types";
 import { hasKeyword } from "../ats/score";
 import { scoreWithCritic, type CriticResult } from "../ats/hiring-critic";
+import { scoreFit, type FitResult } from "../ats/fit-critic";
 import {
   combinedObjective,
   detectHeadroom,
   ENABLE_CRITIC,
+  ENABLE_FIT_CRITIC,
   ENABLE_RETAILOR,
   OBJECTIVE_EPSILON,
 } from "./objective";
@@ -84,7 +87,9 @@ export interface TailorPipelineResult {
   costUSD: number;
   /** hiring-rubric critic result for the chosen attempt (null if disabled/failed). */
   critic: CriticResult | null;
-  /** combined ATS+rubric objective of the chosen attempt (0..1). */
+  /** fit critic (JD-emphasis alignment) for the chosen attempt (null if off/failed). */
+  fit: FitResult | null;
+  /** combined ATS+rubric+fit objective of the chosen attempt (0..1). */
   objective: number;
   /** two-channel revision suggestions. */
   suggestions: Suggestion[];
@@ -113,7 +118,12 @@ async function runAttempt(
 ): Promise<Attempt> {
   const { result: tailor, promptVersion: tailorPromptVer, usage } =
     await tailorResume(master, jdText, analysis, feedback);
-  const resume = resolveTailor(master, tailor);
+  let resume = resolveTailor(master, tailor);
+  // Cap to the verified single-page bullet budget if the model over-included
+  // from the (now large) extended pool — keeps the most JD-relevant bullets,
+  // letting strongly-relevant extended ones displace weak baseline (bounded by
+  // the change budget).
+  resume = enforceDensityBudget(resume, analysis, jdText);
   const html = await renderResumeHtml(resume);
   const txt = renderResumeText(resume);
   const qa = runQaGate({ master, resume, html, analysis });
@@ -127,6 +137,20 @@ async function scoreCriticSafe(txt: string): Promise<CriticResult | null> {
     return await scoreWithCritic({ resumeText: txt });
   } catch (e) {
     console.error("[tailor] critic scoring failed (advisory, ignored):", e);
+    return null;
+  }
+}
+
+/** Score JD-emphasis fit; never throws (advisory only). */
+async function scoreFitSafe(
+  txt: string,
+  jdText: string,
+): Promise<FitResult | null> {
+  if (!ENABLE_FIT_CRITIC) return null;
+  try {
+    return await scoreFit({ resumeText: txt, jdText });
+  } catch (e) {
+    console.error("[tailor] fit critic failed (advisory, ignored):", e);
     return null;
   }
 }
@@ -171,13 +195,16 @@ export async function runTailorPipeline(
   let totalUsage = addUsage(u1, attempt.usage);
   let attempts = 1;
 
-  // ---- Rubric critic (objective function) + bounded truth-guarded re-tailor ----
+  // ---- Critics (objective function) + bounded truth-guarded re-tailor ----
   report("refine");
   let critic = await scoreCriticSafe(attempt.txt);
+  let fit = await scoreFitSafe(attempt.txt, input.jdText);
   if (critic) totalUsage = addUsage(totalUsage, critic.usage);
+  if (fit) totalUsage = addUsage(totalUsage, fit.usage);
   let objective = combinedObjective(
     attempt.qa.atsScore,
     critic?.score.normalized ?? null,
+    fit?.fitNormalized ?? null,
   );
   let appliedKeywords: string[] = [];
   let retailored = false;
@@ -188,40 +215,54 @@ export async function runTailorPipeline(
     master,
     attempt.txt,
   );
+  // Poor EMPHASIS fit is its own reason to iterate — even at 100% keyword
+  // coverage the resume can lead with the wrong material (the Klaviyo case).
+  const poorFit =
+    !!fit &&
+    (!fit.evaluation.leads_with_relevant || fit.fitNormalized < 0.8) &&
+    fit.evaluation.surfacing_suggestions.length > 0;
+  const hasHeadroom = headroom1.recoverableKeywords.length > 0 || poorFit;
+
   // Only iterate when: re-tailor enabled, attempt 1 is already QA-clean, there
-  // is recoverable evidence in the master to surface, and there is budget room.
-  // Re-tailoring a blocked or budget-maxed attempt would only make it worse.
+  // is something to improve (missing-but-recoverable keywords OR poor emphasis),
+  // and there is budget room. Re-tailoring a blocked attempt would only hurt.
   if (
     ENABLE_RETAILOR &&
-    ENABLE_CRITIC &&
+    (ENABLE_CRITIC || ENABLE_FIT_CRITIC) &&
     attempt.qa.passed &&
-    headroom1.recoverableKeywords.length > 0 &&
+    hasHeadroom &&
     attempt.qa.changeRatio < budget
   ) {
     const feedback: TailorFeedback = {
       recoverableKeywords: headroom1.recoverableKeywords,
       rubricGaps: critic?.evaluation.areas_for_improvement ?? [],
       priorObjectivePct: objective * 100,
+      jdPrimaryFocus: fit?.evaluation.jd_primary_focus,
+      surfacingSuggestions: fit?.evaluation.surfacing_suggestions ?? [],
     };
     const attempt2 = await runAttempt(master, input.jdText, analysis, feedback);
     totalUsage = addUsage(totalUsage, attempt2.usage);
     const critic2 = await scoreCriticSafe(attempt2.txt);
+    const fit2 = await scoreFitSafe(attempt2.txt, input.jdText);
     if (critic2) totalUsage = addUsage(totalUsage, critic2.usage);
+    if (fit2) totalUsage = addUsage(totalUsage, fit2.usage);
     const objective2 = combinedObjective(
       attempt2.qa.atsScore,
       critic2?.score.normalized ?? null,
+      fit2?.fitNormalized ?? null,
     );
     attempts = 2;
 
     // Truth filter + tie-break toward attempt 1: adopt attempt 2 ONLY if it
     // still passes every QA blocker AND beats the objective by a margin (the
-    // critic is noisy — don't churn a working resume for sub-noise gains).
+    // critics are noisy — don't churn a working resume for sub-noise gains).
     if (attempt2.qa.passed && objective2 > objective + OBJECTIVE_EPSILON) {
       appliedKeywords = headroom1.recoverableKeywords.filter((k) =>
         hasKeyword(attempt2.txt.toLowerCase(), k),
       );
       attempt = attempt2;
       critic = critic2;
+      fit = fit2;
       objective = objective2;
       retailored = true;
     }
@@ -240,6 +281,7 @@ export async function runTailorPipeline(
     headroom: finalHeadroom,
     appliedKeywords,
     retailored,
+    fitGaps: fit?.evaluation.gaps ?? [],
   });
 
   const costUSD = estimateCostUSD(totalUsage);
@@ -391,6 +433,7 @@ export async function runTailorPipeline(
     paths: { dir: paths.dir, html: paths.html, pdf: paths.pdf, txt: paths.txt },
     costUSD,
     critic,
+    fit,
     objective,
     suggestions,
     attempts,

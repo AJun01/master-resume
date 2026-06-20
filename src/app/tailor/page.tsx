@@ -29,6 +29,8 @@ interface DoneResult {
   qaPassed: boolean;
   costUSD: number;
   criticScore: number | null;
+  fitScore: number | null;
+  jdFocus: string | null;
   objective: number;
   attempts: number;
   suggestionsCount: number;
@@ -237,14 +239,20 @@ export default function TailorPage() {
               · est. ${result.costUSD.toFixed(3)}
             </p>
             <p className="mt-1 text-xs text-muted">
+              {result.fitScore != null ? `JD-fit ${Math.round(result.fitScore)}/100 · ` : ""}
               {result.criticScore != null
                 ? `Hiring-rubric ${Math.round(result.criticScore)}/120 · objective ${result.objective}/100`
-                : "Hiring-rubric score unavailable"}
+                : `objective ${result.objective}/100`}
               {result.attempts > 1 ? " · re-tailored ✓" : ""}
               {result.suggestionsCount > 0
                 ? ` · ${result.suggestionsCount} suggestions`
                 : ""}
             </p>
+            {result.jdFocus && (
+              <p className="mx-auto mt-1 max-w-md text-left text-[11px] text-muted">
+                JD focus: {result.jdFocus}
+              </p>
+            )}
             {result.strategy && (
               <p className="mx-auto mt-3 max-w-md text-left text-xs text-muted">
                 {result.strategy}

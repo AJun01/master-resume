@@ -25,6 +25,10 @@ export interface TailorFeedback {
   rubricGaps: string[];
   /** Prior attempt's combined objective, 0..100 (for context only). */
   priorObjectivePct: number;
+  /** Fit critic: the JD's primary focus (lead with this). */
+  jdPrimaryFocus?: string;
+  /** Fit critic: re-selection/re-framing to better match the JD's emphasis. */
+  surfacingSuggestions?: string[];
 }
 
 export interface BuildArgsV2 {
@@ -37,6 +41,12 @@ export interface BuildArgsV2 {
 
 export function buildTailorUserV2(args: BuildArgsV2): string {
   const base = [
+    "## OUTPUT SIZE RULE (important)",
+    "For bullets you keep/reorder/exclude, OMIT the `text` field (or set it to \"\") — the master text is restored automatically. ONLY include `text` for `reword` bullets. Still list every bullet with its `source_id` and `action`. This keeps the response complete and within limits.",
+    "",
+    "## DENSITY BUDGET (one page — strict)",
+    "Total INCLUDED bullets across all work + projects must stay within 20-23 (the verified single-page baseline). The master's extended pool is large: pull in an extended bullet ONLY by EXCLUDING a weaker included bullet (swap, don't add). Never let the included total grow past 23.",
+    "",
     "## Master Resume JSON (baseline — your default is to KEEP this)",
     "```json",
     args.masterJson,
@@ -60,16 +70,35 @@ export function buildTailorUserV2(args: BuildArgsV2): string {
   const revision = [
     "",
     "## REVISION PASS (improve on your previous attempt)",
-    `Your previous attempt reached a combined ATS+rubric objective of ~${Math.round(
+    `Your previous attempt reached a combined objective of ~${Math.round(
       fb.priorObjectivePct,
     )}/100. Improve it ONLY by re-selecting and re-framing content that is ALREADY in the master above. This is a conservative revision, not a rewrite.`,
+  ];
+
+  if (fb.jdPrimaryFocus) {
+    revision.push(
+      "",
+      "JD PRIMARY FOCUS (lead with this):",
+      `  ${fb.jdPrimaryFocus}`,
+      "Ensure the FIRST bullets of the most relevant experience speak to this focus. Re-order and re-select so your strongest evidence for it leads — surfacing relevant extended bullets and demoting/excluding off-target ones (within the change budget).",
+    );
+  }
+  if (fb.surfacingSuggestions?.length) {
+    revision.push(
+      "",
+      "Surface these (re-select / re-frame verified content only — never invent):",
+      ...fb.surfacingSuggestions.map((s) => `  - ${s}`),
+    );
+  }
+
+  revision.push(
     "",
     "STRICT RULES FOR THIS PASS (in addition to all HARD RULES):",
     "- Do NOT introduce any company, title, technology, skill, project, number, or metric that is not already in the master JSON.",
     "- Prefer reordering and including genuine evidence (incl. the extended pool) over rewording. Stay within the change budget.",
     "- Every change still needs a concrete change_reason citing the JD keyword it targets.",
     "- If a gap below cannot be addressed truthfully from the master, LEAVE IT — do not force it. An honest omission is correct.",
-  ];
+  );
 
   if (fb.recoverableKeywords.length) {
     revision.push(

@@ -13,7 +13,11 @@ import { archetypeToRole } from "../ats/jd-analyzer";
 export const tailoredBulletSchema = z.object({
   source_id: z.string(),
   action: z.enum(["keep", "reorder", "reword", "exclude"]),
-  text: z.string(),
+  // Optional: keep/reorder/exclude text is restored from the master in resolve,
+  // so the model only needs to emit text for reword. Defaulting to "" lets it
+  // omit text for unchanged bullets, which keeps the output well under the cap
+  // as the master grows.
+  text: z.string().default(""),
   bold_terms: z.array(z.string()).default([]),
   change_reason: z.string().default(""),
 });
@@ -75,7 +79,9 @@ export async function tailorResume(
     }),
     schema: tailorResultSchema,
     temperature: 0,
-    maxTokens: 8000,
+    // Headroom for a large master. Output is dominated by the per-bullet list;
+    // with text omitted for unchanged bullets this is plenty.
+    maxTokens: 16000,
   });
 
   return { result: data, promptVersion: TAILOR_PROMPT_VERSION_V2, usage };

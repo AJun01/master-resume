@@ -20,7 +20,6 @@ type DrizzleDb = ReturnType<typeof drizzle<typeof schema>>;
 
 let _db: DrizzleDb | null = null;
 let _sqlite: Database.Database | null = null;
-let _exitHookRegistered = false;
 
 export const DB_PATH = resolveDbPath();
 
@@ -82,8 +81,14 @@ export function getSqlite(): Database.Database {
 }
 
 function registerExitHook() {
-  if (_exitHookRegistered) return;
-  _exitHookRegistered = true;
+  // Guard on globalThis (not a module-level var) so it registers ONCE per
+  // process: Next dev's HMR re-evaluates this module and per-route bundles
+  // instantiate it separately, which would otherwise re-add exit/SIGINT/SIGTERM
+  // listeners on every reload (the "MaxListenersExceededWarning: 11 exit
+  // listeners" leak). globalThis persists across both.
+  const g = globalThis as typeof globalThis & { __dbExitHook?: boolean };
+  if (g.__dbExitHook) return;
+  g.__dbExitHook = true;
   const flush = () => checkpoint();
   process.once("exit", flush);
   process.once("SIGINT", () => {

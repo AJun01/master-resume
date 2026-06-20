@@ -1,14 +1,54 @@
 import type { JdAnalysis } from "./jd-analyzer";
 
-/** Does the keyword appear in the resume text? Token-aware, case-insensitive. */
+// Generic "head nouns" JDs tack onto a concept that rarely appear verbatim in a
+// resume ("streaming technologies", "scalable systems"). We match on the
+// meaningful token(s) instead of requiring the filler word.
+const GENERIC_HEADS = new Set([
+  "technology", "technologies", "system", "systems", "tool", "tools",
+  "framework", "frameworks", "solution", "solutions", "service", "services",
+  "platform", "platforms", "practice", "practices", "principle", "principles",
+  "concept", "concepts", "application", "applications", "environment",
+  "environments", "stack", "experience", "knowledge", "ability", "abilities",
+  "capability", "capabilities", "skill", "skills",
+]);
+
+const STOP = new Set(["and", "or", "of", "the", "a", "an", "for", "with", "in",
+  "to", "on", "like", "etc", "using", "based"]);
+
+/** Crude plural stemmer — enough for coverage matching (raw includes() backs it up). */
+function stem(t: string): string {
+  return t.replace(/ies$/, "y").replace(/s$/, "");
+}
+
+function contentTokens(s: string): string[] {
+  // keep + # . inside tokens (c++, c#, node.js, ci/cd handled by substring path)
+  return s.split(/[^a-z0-9+#.]+/).filter(Boolean);
+}
+
+/**
+ * Does the keyword appear in the resume text? Case-insensitive.
+ *  1) exact substring wins (handles "ci/cd", "node.js", exact phrases);
+ *  2) otherwise token-subset: every meaningful (non-generic, non-stop) token of
+ *     the keyword must be present in the resume, compared by stem so plural /
+ *     singular and simple inflections match ("relational databases" ↔
+ *     "relational database", "streaming technologies" → "streaming").
+ */
 export function hasKeyword(haystackLower: string, keyword: string): boolean {
   const k = keyword.trim().toLowerCase();
   if (!k) return false;
-  // For multi-word or symbol-containing keywords, do a substring check.
-  if (/[^a-z0-9]/.test(k)) return haystackLower.includes(k);
-  // For single tokens, require a word boundary to avoid false positives.
-  const re = new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
-  return re.test(haystackLower);
+  if (haystackLower.includes(k)) return true;
+
+  const tokens = contentTokens(k).filter((t) => !STOP.has(t));
+  if (!tokens.length) return false;
+  const meaningful = tokens.filter((t) => !GENERIC_HEADS.has(t));
+  // Don't strip everything away (e.g. keyword is literally "systems").
+  const target = meaningful.length ? meaningful : tokens;
+
+  const haySet = new Set(contentTokens(haystackLower).map(stem));
+  return target.every((t) => {
+    const st = stem(t);
+    return haySet.has(st) || haystackLower.includes(t);
+  });
 }
 
 export interface CoverageResult {

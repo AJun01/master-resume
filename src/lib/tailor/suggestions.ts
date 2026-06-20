@@ -25,6 +25,8 @@ export interface BuildSuggestionsArgs {
   appliedKeywords: string[];
   /** True if a re-tailor pass ran and was chosen. */
   retailored: boolean;
+  /** Fit critic's JD-emphasis gaps (this role wants X you don't strongly show). */
+  fitGaps?: string[];
 }
 
 /**
@@ -65,7 +67,13 @@ export function buildSuggestions(args: BuildSuggestionsArgs): Suggestion[] {
     });
   }
 
-  // 4) Rubric reviewer's actionable advice (structural by nature — about the
+  // 4) Fit critic's JD-emphasis gaps — what THIS role wants that the resume
+  //    doesn't strongly demonstrate (most actionable, JD-specific).
+  for (const gap of args.fitGaps ?? []) {
+    out.push({ kind: "structural", text: gap });
+  }
+
+  // 5) Rubric reviewer's actionable advice (structural by nature — about the
   //    candidate's real background, not this resume's wording).
   for (const area of args.critic?.areas_for_improvement ?? []) {
     out.push({ kind: "structural", text: area });

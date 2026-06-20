@@ -11,8 +11,11 @@ import { hasKeyword } from "../ats/score";
  * now; the full rubric/threshold externalization is W6.
  */
 export const OBJECTIVE_WEIGHTS = {
-  ats: clamp01(numEnv("OBJECTIVE_W_ATS", 0.5)),
-  rubric: clamp01(numEnv("OBJECTIVE_W_RUBRIC", 0.5)),
+  ats: clamp01(numEnv("OBJECTIVE_W_ATS", 0.35)),
+  rubric: clamp01(numEnv("OBJECTIVE_W_RUBRIC", 0.2)),
+  // Fit (emphasis alignment to THIS JD) carries the most weight — it's the
+  // signal that catches "right keywords, wrong emphasis".
+  fit: clamp01(numEnv("OBJECTIVE_W_FIT", 0.45)),
 };
 
 /** Minimum objective gain (0..1) required to prefer a re-tailored attempt. */
@@ -20,25 +23,32 @@ export const OBJECTIVE_EPSILON = numEnv("OBJECTIVE_EPSILON", 0.01);
 
 /** Feature flags (default ON; set to "0" to disable). */
 export const ENABLE_CRITIC = process.env.ENABLE_CRITIC !== "0";
+export const ENABLE_FIT_CRITIC = process.env.ENABLE_FIT_CRITIC !== "0";
 export const ENABLE_RETAILOR = process.env.ENABLE_RETAILOR !== "0";
 
 /**
- * Combined objective in 0..1. `atsScore` is 0..100; `criticNormalized` is the
- * critic's already-normalized total (0..1). If the rubric term is unavailable
- * (critic failed/disabled) pass `criticNormalized = null` to fall back to ATS.
+ * Combined objective in 0..1, blending ATS coverage, the rubric critic, and the
+ * fit critic. Any term whose input is null (disabled/failed) is dropped and the
+ * remaining weights renormalize, so the objective degrades gracefully.
+ *  - `atsScore`: 0..100
+ *  - `criticNormalized`: 0..1 or null (generic rubric strength)
+ *  - `fitNormalized`: 0..1 or null (emphasis alignment to this JD)
  */
 export function combinedObjective(
   atsScore: number,
   criticNormalized: number | null,
+  fitNormalized: number | null = null,
 ): number {
-  const atsNorm = clamp01(atsScore / 100);
-  if (criticNormalized == null) return atsNorm;
-  const wSum = OBJECTIVE_WEIGHTS.ats + OBJECTIVE_WEIGHTS.rubric || 1;
-  return (
-    (OBJECTIVE_WEIGHTS.ats * atsNorm +
-      OBJECTIVE_WEIGHTS.rubric * clamp01(criticNormalized)) /
-    wSum
-  );
+  const terms: Array<[number, number]> = [
+    [OBJECTIVE_WEIGHTS.ats, clamp01(atsScore / 100)],
+  ];
+  if (criticNormalized != null)
+    terms.push([OBJECTIVE_WEIGHTS.rubric, clamp01(criticNormalized)]);
+  if (fitNormalized != null)
+    terms.push([OBJECTIVE_WEIGHTS.fit, clamp01(fitNormalized)]);
+
+  const wSum = terms.reduce((s, [w]) => s + w, 0) || 1;
+  return terms.reduce((s, [w, v]) => s + w * v, 0) / wSum;
 }
 
 export interface Headroom {

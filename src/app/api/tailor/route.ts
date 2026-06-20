@@ -3,7 +3,9 @@ import { z } from "zod";
 import { runTailorPipeline } from "@/lib/tailor/pipeline";
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+// Pipeline can make up to 5 model calls (analyze + tailor + critic + re-tailor
+// + critic). Give it headroom so a slow run isn't cut mid-flight.
+export const maxDuration = 300;
 
 const bodySchema = z.object({
   jdText: z.string().min(20, "Paste a fuller job description (>= 20 chars)."),
@@ -59,6 +61,8 @@ export async function POST(req: Request) {
           qaPassed: result.qa.passed,
           costUSD: result.costUSD,
           criticScore: result.critic?.score.total ?? null,
+          fitScore: result.fit?.evaluation.fit_score ?? null,
+          jdFocus: result.fit?.evaluation.jd_primary_focus ?? null,
           objective: Math.round(result.objective * 100),
           attempts: result.attempts,
           suggestionsCount: result.suggestions.length,
