@@ -58,20 +58,22 @@ export type ProgressFn = (p: TailorProgress) => void;
 
 const PROGRESS_STEPS: { key: TailorProgress["key"]; label: string }[] = [
   { key: "analyze", label: "Analyzing the job description" },
-  { key: "tailor", label: "Selecting & aligning bullets to the JD" },
+  { key: "tailor", label: "Tailoring your resume to the JD" },
   { key: "render", label: "Rendering the resume" },
   { key: "qa", label: "Running QA & ATS checks" },
-  { key: "refine", label: "Scoring JD-fit & refining" },
-  { key: "save", label: "Saving the tailored version" },
+  { key: "refine", label: "Scoring JD-fit" },
+  { key: "save", label: "Saving" },
 ];
 
 function makeReporter(onProgress?: ProgressFn) {
   const total = PROGRESS_STEPS.length;
-  return (key: TailorProgress["key"]) => {
+  // labelOverride lets a long step show live sub-status (e.g. "Re-tailoring…")
+  // so the UI doesn't look frozen on one step.
+  return (key: TailorProgress["key"], labelOverride?: string) => {
     if (!onProgress) return;
     const index = PROGRESS_STEPS.findIndex((s) => s.key === key) + 1;
     const step = PROGRESS_STEPS[index - 1];
-    onProgress({ key, label: step.label, index, total });
+    onProgress({ key, label: labelOverride ?? step.label, index, total });
   };
 }
 
@@ -244,6 +246,7 @@ export async function runTailorPipeline(
     shouldRetailor &&
     attempt.qa.changeRatio < budget
   ) {
+    report("refine", "Re-tailoring for a stronger match");
     const feedback: TailorFeedback = {
       recoverableKeywords: headroom1.recoverableKeywords,
       rubricGaps: critic?.evaluation.areas_for_improvement ?? [],

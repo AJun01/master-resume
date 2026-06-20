@@ -12,11 +12,11 @@ const REFERRAL_OPTIONS = [
 
 const STEPS: { key: string; label: string }[] = [
   { key: "analyze", label: "Analyzing the job description" },
-  { key: "tailor", label: "Selecting & aligning bullets to the JD" },
+  { key: "tailor", label: "Tailoring your resume to the JD" },
   { key: "render", label: "Rendering the resume" },
   { key: "qa", label: "Running QA & ATS checks" },
-  { key: "refine", label: "Scoring JD-fit & refining" },
-  { key: "save", label: "Saving the tailored version" },
+  { key: "refine", label: "Scoring JD-fit" },
+  { key: "save", label: "Saving" },
 ];
 
 interface DoneResult {
@@ -46,6 +46,7 @@ export default function TailorPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeStep, setActiveStep] = useState(-1);
+  const [liveLabel, setLiveLabel] = useState<string | null>(null);
   const [result, setResult] = useState<DoneResult | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -53,6 +54,7 @@ export default function TailorPage() {
     setError(null);
     setResult(null);
     setActiveStep(-1);
+    setLiveLabel(null);
     if (jdText.trim().length < 20) {
       setError("Paste a fuller job description first.");
       return;
@@ -99,6 +101,7 @@ export default function TailorPage() {
 
           if (evt.type === "progress") {
             setActiveStep(evt.index - 1);
+            setLiveLabel(typeof evt.label === "string" ? evt.label : null);
           } else if (evt.type === "done") {
             setActiveStep(STEPS.length);
             setResult(evt as DoneResult);
@@ -219,7 +222,7 @@ export default function TailorPage() {
                           : "text-muted line-through decoration-line"
                     }
                   >
-                    {step.label}
+                    {state === "active" && liveLabel ? liveLabel : step.label}
                   </span>
                 </li>
               );
