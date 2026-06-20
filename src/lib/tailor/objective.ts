@@ -21,10 +21,26 @@ export const OBJECTIVE_WEIGHTS = {
 /** Minimum objective gain (0..1) required to prefer a re-tailored attempt. */
 export const OBJECTIVE_EPSILON = numEnv("OBJECTIVE_EPSILON", 0.01);
 
+/**
+ * Re-tailor gating. We only pay for a second (expensive) tailor pass when it can
+ * actually help — i.e. relevant evidence exists in the master but wasn't
+ * surfaced. We skip it when:
+ *  - too many core must-haves are genuinely ABSENT from the master (structural
+ *    mismatch — the role just isn't a fit; re-tailoring can't conjure skills);
+ *  - fit is already high enough (good enough; don't churn).
+ */
+export const RETAILOR_STRUCTURAL_MISMATCH = numEnv(
+  "RETAILOR_STRUCTURAL_MISMATCH",
+  0.4,
+);
+export const RETAILOR_FIT_CEILING = numEnv("RETAILOR_FIT_CEILING", 0.85);
+
 /** Feature flags (default ON; set to "0" to disable). */
 export const ENABLE_CRITIC = process.env.ENABLE_CRITIC !== "0";
 export const ENABLE_FIT_CRITIC = process.env.ENABLE_FIT_CRITIC !== "0";
 export const ENABLE_RETAILOR = process.env.ENABLE_RETAILOR !== "0";
+/** Auto-tighten orphan-line bullets so the resume stays one page. */
+export const ENABLE_ORPHAN_FIX = process.env.ENABLE_ORPHAN_FIX !== "0";
 
 /**
  * Combined objective in 0..1, blending ATS coverage, the rubric critic, and the

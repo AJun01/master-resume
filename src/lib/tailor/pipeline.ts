@@ -13,6 +13,7 @@ import { tailorResume, type TailorResult } from "../claude/tailor";
 import type { TailorFeedback } from "../claude/prompts/tailor-v2";
 import { resolveTailor, type ResolvedResume } from "../resume/resolve";
 import { enforceDensityBudget } from "../resume/density";
+import { tightenOrphans } from "../resume/orphan-fix";
 import { renderResumeHtml, renderResumeText } from "../resume/render";
 import { runQaGate } from "../ats/validate";
 import { rewordDiffs, type WordDiff } from "../quality/diff-check";
@@ -28,8 +29,11 @@ import {
   detectHeadroom,
   ENABLE_CRITIC,
   ENABLE_FIT_CRITIC,
+  ENABLE_ORPHAN_FIX,
   ENABLE_RETAILOR,
   OBJECTIVE_EPSILON,
+  RETAILOR_FIT_CEILING,
+  RETAILOR_STRUCTURAL_MISMATCH,
 } from "./objective";
 import { buildSuggestions, type Suggestion } from "./suggestions";
 import { RESUME_BASELINE } from "../resume/baseline";
@@ -57,7 +61,7 @@ const PROGRESS_STEPS: { key: TailorProgress["key"]; label: string }[] = [
   { key: "tailor", label: "Selecting & aligning bullets to the JD" },
   { key: "render", label: "Rendering the resume" },
   { key: "qa", label: "Running QA & ATS checks" },
-  { key: "refine", label: "Scoring against the hiring rubric & refining" },
+  { key: "refine", label: "Scoring JD-fit & refining" },
   { key: "save", label: "Saving the tailored version" },
 ];
 
@@ -215,22 +219,29 @@ export async function runTailorPipeline(
     master,
     attempt.txt,
   );
-  // Poor EMPHASIS fit is its own reason to iterate — even at 100% keyword
-  // coverage the resume can lead with the wrong material (the Klaviyo case).
-  const poorFit =
-    !!fit &&
-    (!fit.evaluation.leads_with_relevant || fit.fitNormalized < 0.8) &&
-    fit.evaluation.surfacing_suggestions.length > 0;
-  const hasHeadroom = headroom1.recoverableKeywords.length > 0 || poorFit;
+  // Re-tailor ONLY when a second pass can actually help — i.e. relevant
+  // evidence exists in the master but wasn't surfaced (recoverable). We do NOT
+  // re-tailor when the gap is structural (the role wants skills the candidate
+  // genuinely lacks) — re-tailoring can't conjure them, so it just burns the
+  // expensive pass. That case is for the Learning Project, not the loop.
+  const totalMust = analysis.must_have_keywords.length || 1;
+  const absentRatio = headroom1.absentKeywords.length / totalMust;
+  const structuralMismatch = absentRatio >= RETAILOR_STRUCTURAL_MISMATCH;
+  const fitAlreadyGood = !!fit && fit.fitNormalized >= RETAILOR_FIT_CEILING;
+  const recoverable =
+    headroom1.recoverableKeywords.length > 0 ||
+    (!!fit &&
+      !fit.evaluation.leads_with_relevant &&
+      fit.evaluation.surfacing_suggestions.length > 0);
+  const shouldRetailor = recoverable && !structuralMismatch && !fitAlreadyGood;
 
-  // Only iterate when: re-tailor enabled, attempt 1 is already QA-clean, there
-  // is something to improve (missing-but-recoverable keywords OR poor emphasis),
-  // and there is budget room. Re-tailoring a blocked attempt would only hurt.
+  // Only iterate when: re-tailor enabled, attempt 1 is QA-clean, there is a
+  // genuine recoverable opportunity (not a structural mismatch, not already a
+  // good fit), and there is budget room.
   if (
     ENABLE_RETAILOR &&
-    (ENABLE_CRITIC || ENABLE_FIT_CRITIC) &&
     attempt.qa.passed &&
-    hasHeadroom &&
+    shouldRetailor &&
     attempt.qa.changeRatio < budget
   ) {
     const feedback: TailorFeedback = {
@@ -265,6 +276,20 @@ export async function runTailorPipeline(
       fit = fit2;
       objective = objective2;
       retailored = true;
+    }
+  }
+
+  // Auto-fix orphan lines on the chosen attempt: tighten bullets that wrap a
+  // 1-2 word orphan, reclaiming vertical space to stay one page. Fact-guarded
+  // (metrics preserved) and advisory, so it can re-render but never breaks.
+  if (ENABLE_ORPHAN_FIX) {
+    const fix = await tightenOrphans(attempt.resume, master);
+    if (fix.fixedCount > 0) {
+      totalUsage = addUsage(totalUsage, fix.usage);
+      const html2 = await renderResumeHtml(attempt.resume);
+      const txt2 = renderResumeText(attempt.resume);
+      const qa2 = runQaGate({ master, resume: attempt.resume, html: html2, analysis });
+      attempt = { ...attempt, html: html2, txt: txt2, qa: qa2 };
     }
   }
 

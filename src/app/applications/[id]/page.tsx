@@ -14,10 +14,11 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { StatusControl } from "@/components/applications/StatusControl";
 import { ApplicationWorkspace } from "@/components/applications/ApplicationWorkspace";
 import { QaPanel } from "@/components/tailor/QaPanel";
-import { CriticPanel } from "@/components/tailor/CriticPanel";
+import { LearningProjectPanel } from "@/components/applications/LearningProjectPanel";
 import { SuggestionsPanel } from "@/components/tailor/SuggestionsPanel";
 import { DiffPanel } from "@/components/tailor/DiffPanel";
 import { loadMaster } from "@/lib/master/validate";
+import { detectHeadroom, RETAILOR_STRUCTURAL_MISMATCH } from "@/lib/tailor/objective";
 import { resolveTailor } from "@/lib/resume/resolve";
 import { rewordDiffs } from "@/lib/quality/diff-check";
 import { tailorResultSchema } from "@/lib/claude/tailor";
@@ -25,7 +26,6 @@ import type {
   QaReport,
   WordDiff,
   TailorResponse,
-  CriticReport,
   Suggestion,
 } from "@/lib/ui/types";
 import { fmtDate, daysSince, scoreColor } from "@/lib/ui/format";
@@ -86,8 +86,28 @@ export default async function ApplicationDetail({
   // Re-derive the tailor QA report, strategy, diffs, and omissions from the
   // stored Pass-2 result + QA report (no extra columns needed).
   const qaReport = (latest?.qaReport as QaReport | null) ?? null;
-  const criticReport = (latest?.criticReport as CriticReport | null) ?? null;
   const suggestions = (latest?.suggestions as Suggestion[] | null) ?? [];
+
+  // Learning Project gating — show ONLY on a genuine structural gap: core
+  // must-haves the JD wants that the master truly LACKS (not just buried). This
+  // is the same signal the re-tailor loop uses to decide the role can't be made
+  // to fit by reselection. A good/recoverable fit → nothing to learn → hidden.
+  let learningGaps: string[] = [];
+  let showLearningProject = false;
+  const missing = qaReport?.keywordCoverage.missingMustHave ?? [];
+  if (missing.length) {
+    try {
+      const m = await loadMaster();
+      const headroom = detectHeadroom(missing, m, ""); // missing are already not-in-resume
+      learningGaps = headroom.absentKeywords; // genuinely missing = what to learn
+      const totalMust = analysis?.mustHaveKeywords.length || missing.length || 1;
+      showLearningProject =
+        headroom.absentKeywords.length / totalMust >= RETAILOR_STRUCTURAL_MISMATCH;
+    } catch {
+      /* master unavailable — leave the panel hidden */
+    }
+  }
+
   let diffs: WordDiff[] = [];
   let omissions: TailorResponse["tailor"]["omissions"] = [];
   let strategy = "";
@@ -163,7 +183,9 @@ export default async function ApplicationDetail({
         <div className="space-y-6">
           {qaReport && <QaPanel qa={qaReport} />}
 
-          {criticReport && <CriticPanel critic={criticReport} />}
+          {latest && showLearningProject && (
+            <LearningProjectPanel applicationId={app.id} gaps={learningGaps} />
+          )}
 
           {suggestions.length > 0 && (
             <SuggestionsPanel suggestions={suggestions} />

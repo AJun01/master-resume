@@ -36,6 +36,13 @@ export interface ResumeBaseline {
   maxKeywordRepeat: number;
   /** Default conservative change budget (fraction of bullets that may be reworded/excluded). */
   changeBudgetRatio: number;
+  /**
+   * Approx characters that fit on one rendered bullet line at the SSOT column
+   * width (Times New Roman 12.5px). Used to detect "orphan" wraps — a bullet
+   * whose last line holds only a word or two, wasting a line. Tune if the
+   * layout/font changes.
+   */
+  charsPerLine: number;
   work: SectionBaseline;
   projects: SectionBaseline;
   /** Fixed section order — ATS-safe and matches SSOT. */
@@ -53,6 +60,7 @@ export const RESUME_BASELINE: ResumeBaseline = {
   boldPerBulletRange: { min: 1, max: 6 },
   maxKeywordRepeat: 2,
   changeBudgetRatio: 0.4,
+  charsPerLine: 130,
   work: {
     entries: 3,
     bulletsPerEntry: [5, 5, 4],

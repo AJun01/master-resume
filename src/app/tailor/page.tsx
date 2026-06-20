@@ -15,7 +15,7 @@ const STEPS: { key: string; label: string }[] = [
   { key: "tailor", label: "Selecting & aligning bullets to the JD" },
   { key: "render", label: "Rendering the resume" },
   { key: "qa", label: "Running QA & ATS checks" },
-  { key: "refine", label: "Scoring against the hiring rubric & refining" },
+  { key: "refine", label: "Scoring JD-fit & refining" },
   { key: "save", label: "Saving the tailored version" },
 ];
 
