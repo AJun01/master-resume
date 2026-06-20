@@ -15,6 +15,7 @@ const STEPS: { key: string; label: string }[] = [
   { key: "tailor", label: "Selecting & aligning bullets to the JD" },
   { key: "render", label: "Rendering the resume" },
   { key: "qa", label: "Running QA & ATS checks" },
+  { key: "refine", label: "Scoring against the hiring rubric & refining" },
   { key: "save", label: "Saving the tailored version" },
 ];
 
@@ -27,6 +28,10 @@ interface DoneResult {
   atsScore: number;
   qaPassed: boolean;
   costUSD: number;
+  criticScore: number | null;
+  objective: number;
+  attempts: number;
+  suggestionsCount: number;
 }
 
 export default function TailorPage() {
@@ -230,6 +235,15 @@ export default function TailorPage() {
               {result.company} · {result.roleTitle} · v{result.version} · ATS{" "}
               {result.atsScore} · {result.qaPassed ? "QA passed" : "QA blocked"}{" "}
               · est. ${result.costUSD.toFixed(3)}
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              {result.criticScore != null
+                ? `Hiring-rubric ${Math.round(result.criticScore)}/120 · objective ${result.objective}/100`
+                : "Hiring-rubric score unavailable"}
+              {result.attempts > 1 ? " · re-tailored ✓" : ""}
+              {result.suggestionsCount > 0
+                ? ` · ${result.suggestionsCount} suggestions`
+                : ""}
             </p>
             {result.strategy && (
               <p className="mx-auto mt-3 max-w-md text-left text-xs text-muted">

@@ -92,7 +92,7 @@ unified function calling <b>toolchain</b>, optimizing LLM invocation logic to ac
 
         <li>Reengineered <b>data ingestion tools</b> for the agentic pipeline, integrating a <b>fine-tuned knowledge base</b> to elevate data quality by <b>400%</b></li>
 
-        <li>Scaled the platform for multi-agent production by deployed a <b>custom API gateway</b> on <b>AWS ECS Fargate</b> for multi-tenant routing, integrating a <b>Procrastinate queue</b> to manage <b>agentic task concurrency</b> and reduce peak system overload by <b>80%</b> with <b>40+</b> agencies</li></ul>
+        <li>Decoupled request handling from heavy multi-agent execution with a <b>Procrastinate (Postgres-backed) job queue</b>, smoothing bursty load into <b>asynchronous workers</b> for a <b>40+</b> user platform</li></ul>
       </div>
      <div class="item">
         <div class="title1">

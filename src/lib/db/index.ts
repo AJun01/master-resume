@@ -208,4 +208,27 @@ function ensureSchema(conn: Database.Database) {
       updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000)
     );
   `);
+
+  // Additive columns introduced after the initial schema. CREATE TABLE IF NOT
+  // EXISTS won't alter an existing table, so add any missing columns here.
+  // ADD COLUMN with no default is safe on existing rows (NULL-filled).
+  addColumnIfMissing(conn, "resume_versions", "critic_score", "REAL");
+  addColumnIfMissing(conn, "resume_versions", "critic_report", "TEXT");
+  addColumnIfMissing(conn, "resume_versions", "objective", "REAL");
+  addColumnIfMissing(conn, "resume_versions", "suggestions", "TEXT");
+  addColumnIfMissing(conn, "resume_versions", "attempts", "INTEGER");
+}
+
+/** Add a column to a table only if it doesn't already exist (idempotent). */
+function addColumnIfMissing(
+  conn: Database.Database,
+  table: string,
+  column: string,
+  ddl: string,
+) {
+  const cols = conn
+    .prepare(`PRAGMA table_info(${table})`)
+    .all() as Array<{ name: string }>;
+  if (cols.some((c) => c.name === column)) return;
+  conn.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl};`);
 }

@@ -16,6 +16,9 @@ next-env.d.ts
 /data/
 /output/
 
+# eval harness: keep cases + pinned fixtures, ignore generated results
+/eval/results/
+
 # env
 .env
 .env.local

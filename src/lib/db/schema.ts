@@ -100,6 +100,16 @@ export const resumeVersions = sqliteTable(
     qaWarnings: text("qa_warnings", { mode: "json" }).$type<string[]>(),
     qaPassed: integer("qa_passed", { mode: "boolean" }).notNull().default(false),
     promptVersion: text("prompt_version"),
+    /** hiring-agent-style rubric critic: clamped final score (-20..120). */
+    criticScore: real("critic_score"),
+    /** full critic evaluation (scores + evidence + areas_for_improvement). */
+    criticReport: text("critic_report", { mode: "json" }),
+    /** combined ATS+rubric objective of the chosen attempt (0..1). */
+    objective: real("objective"),
+    /** two-channel revision suggestions (applied / tailorable / structural). */
+    suggestions: text("suggestions", { mode: "json" }),
+    /** number of tailor passes run for this version (1 = no re-tailor). */
+    attempts: integer("attempts"),
     /** the version the user confirmed to actually send. */
     isFinal: integer("is_final", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at", { mode: "timestamp_ms" })

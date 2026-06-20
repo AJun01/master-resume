@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { callStructured } from "./client";
 import {
-  TAILOR_PROMPT_VERSION,
+  TAILOR_PROMPT_VERSION_V2,
   TAILOR_SYSTEM,
-  buildTailorUser,
-} from "./prompts/tailor-v1";
+  buildTailorUserV2,
+  type TailorFeedback,
+} from "./prompts/tailor-v2";
 import type { Master } from "../master/schema";
 import type { JdAnalysis } from "../ats/jd-analyzer";
 import { archetypeToRole } from "../ats/jd-analyzer";
@@ -53,6 +54,7 @@ export async function tailorResume(
   master: Master,
   jd: string,
   analysis: JdAnalysis,
+  feedback?: TailorFeedback,
 ): Promise<{
   result: TailorResult;
   promptVersion: string;
@@ -64,16 +66,17 @@ export async function tailorResume(
 
   const { data, usage } = await callStructured({
     system: TAILOR_SYSTEM,
-    user: buildTailorUser({
+    user: buildTailorUserV2({
       masterJson: JSON.stringify(master),
       jdText: jd,
       jdAnalysisJson: JSON.stringify(analysis),
       priorityHints,
+      feedback,
     }),
     schema: tailorResultSchema,
     temperature: 0,
     maxTokens: 8000,
   });
 
-  return { result: data, promptVersion: TAILOR_PROMPT_VERSION, usage };
+  return { result: data, promptVersion: TAILOR_PROMPT_VERSION_V2, usage };
 }

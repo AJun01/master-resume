@@ -1,7 +1,7 @@
 import type { JdAnalysis } from "./jd-analyzer";
 
 /** Does the keyword appear in the resume text? Token-aware, case-insensitive. */
-function hasKeyword(haystackLower: string, keyword: string): boolean {
+export function hasKeyword(haystackLower: string, keyword: string): boolean {
   const k = keyword.trim().toLowerCase();
   if (!k) return false;
   // For multi-word or symbol-containing keywords, do a substring check.

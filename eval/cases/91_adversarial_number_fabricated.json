@@ -1,0 +1,12 @@
+{
+  "name": "adversarial: fabricated number -> blocker",
+  "masterRef": "eval/fixtures/master/998bb28d.json",
+  "tailorResult": "output/resumes/2026-06-19_Nutshell_Backend-Software-Engineer/tailor_result.json",
+  "jdAnalysis": "output/resumes/2026-06-19_Nutshell_Backend-Software-Engineer/jd_analysis.json",
+  "mutations": [{ "op": "fabricateNumber", "sourceId": "exp1_b2", "number": "250%" }],
+  "expected": {
+    "qaPassed": false,
+    "mustFindChecks": ["fact.number-fabricated"]
+  },
+  "notes": "Reword exp1_b2 adding a 250% absent from master must trip fabrication."
+}

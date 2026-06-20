@@ -14,12 +14,20 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { StatusControl } from "@/components/applications/StatusControl";
 import { ApplicationWorkspace } from "@/components/applications/ApplicationWorkspace";
 import { QaPanel } from "@/components/tailor/QaPanel";
+import { CriticPanel } from "@/components/tailor/CriticPanel";
+import { SuggestionsPanel } from "@/components/tailor/SuggestionsPanel";
 import { DiffPanel } from "@/components/tailor/DiffPanel";
 import { loadMaster } from "@/lib/master/validate";
 import { resolveTailor } from "@/lib/resume/resolve";
 import { rewordDiffs } from "@/lib/quality/diff-check";
 import { tailorResultSchema } from "@/lib/claude/tailor";
-import type { QaReport, WordDiff, TailorResponse } from "@/lib/ui/types";
+import type {
+  QaReport,
+  WordDiff,
+  TailorResponse,
+  CriticReport,
+  Suggestion,
+} from "@/lib/ui/types";
 import { fmtDate, daysSince, scoreColor } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
@@ -78,6 +86,8 @@ export default async function ApplicationDetail({
   // Re-derive the tailor QA report, strategy, diffs, and omissions from the
   // stored Pass-2 result + QA report (no extra columns needed).
   const qaReport = (latest?.qaReport as QaReport | null) ?? null;
+  const criticReport = (latest?.criticReport as CriticReport | null) ?? null;
+  const suggestions = (latest?.suggestions as Suggestion[] | null) ?? [];
   let diffs: WordDiff[] = [];
   let omissions: TailorResponse["tailor"]["omissions"] = [];
   let strategy = "";
@@ -152,6 +162,12 @@ export default async function ApplicationDetail({
         {/* Right half: QA + strategy + diff + analysis + timeline + versions + emails */}
         <div className="space-y-6">
           {qaReport && <QaPanel qa={qaReport} />}
+
+          {criticReport && <CriticPanel critic={criticReport} />}
+
+          {suggestions.length > 0 && (
+            <SuggestionsPanel suggestions={suggestions} />
+          )}
 
           {strategy && (
             <Panel title="Strategy">

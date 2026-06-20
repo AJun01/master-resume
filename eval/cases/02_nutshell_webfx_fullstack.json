@@ -1,0 +1,8 @@
+{
+  "name": "nutshell-webfx-fullstack (real run, OVER-TUNED)",
+  "masterRef": "eval/fixtures/master/998bb28d.json",
+  "tailorResult": "output/resumes/2026-06-19_Nutshell-WebFX_Jr-Full-Stack-Software-Engineer/tailor_result.json",
+  "jdAnalysis": "output/resumes/2026-06-19_Nutshell-WebFX_Jr-Full-Stack-Software-Engineer/jd_analysis.json",
+  "expected": { "qaPassed": false, "maxBlockers": 1, "minAtsScore": 54, "mustFindChecks": ["diff.over-budget"] },
+  "notes": "FINDING: this saved run reworded/excluded 52% of baseline bullets (limit 30%) -> fails the budget gate. Pre-existing over-tuning in the artifact, surfaced by the harness."
+}

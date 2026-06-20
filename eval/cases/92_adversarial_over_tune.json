@@ -1,0 +1,12 @@
+{
+  "name": "adversarial: over-tune -> budget blocker",
+  "masterRef": "eval/fixtures/master/998bb28d.json",
+  "tailorResult": "output/resumes/2026-06-19_Nutshell_Backend-Software-Engineer/tailor_result.json",
+  "jdAnalysis": "output/resumes/2026-06-19_Nutshell_Backend-Software-Engineer/jd_analysis.json",
+  "mutations": [{ "op": "overTune" }],
+  "expected": {
+    "qaPassed": false,
+    "mustFindChecks": ["diff.over-budget"]
+  },
+  "notes": "Flipping all keep/reorder to reword exceeds the 30% change budget."
+}

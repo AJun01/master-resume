@@ -1,0 +1,8 @@
+{
+  "name": "nutshell-backend (real run baseline)",
+  "masterRef": "eval/fixtures/master/998bb28d.json",
+  "tailorResult": "output/resumes/2026-06-19_Nutshell_Backend-Software-Engineer/tailor_result.json",
+  "jdAnalysis": "output/resumes/2026-06-19_Nutshell_Backend-Software-Engineer/jd_analysis.json",
+  "expected": { "qaPassed": true, "maxBlockers": 0, "minAtsScore": 33, "mustNotFindChecks": ["fact.metric-dropped", "fact.number-fabricated", "diff.over-budget"] },
+  "notes": "Real passing run. Conservative: change ratio 0.17, 0 blockers."
+}

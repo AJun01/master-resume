@@ -1,0 +1,8 @@
+{
+  "name": "acme-senior (real run baseline)",
+  "masterRef": "eval/fixtures/master/998bb28d.json",
+  "tailorResult": "output/resumes/2026-06-18_Acme-Corp_Senior-Software-Engineer/tailor_result.json",
+  "jdAnalysis": "output/resumes/2026-06-18_Acme-Corp_Senior-Software-Engineer/jd_analysis.json",
+  "expected": { "qaPassed": true, "maxBlockers": 0, "minAtsScore": 55, "mustNotFindChecks": ["fact.metric-dropped", "fact.number-fabricated", "diff.over-budget"] },
+  "notes": "Real passing run; change ratio 0.00 (pure keep/reorder)."
+}

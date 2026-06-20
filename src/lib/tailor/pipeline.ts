@@ -10,6 +10,7 @@ import {
 import { loadMaster } from "../master/validate";
 import { analyzeJd, type JdAnalysis } from "../ats/jd-analyzer";
 import { tailorResume, type TailorResult } from "../claude/tailor";
+import type { TailorFeedback } from "../claude/prompts/tailor-v2";
 import { resolveTailor, type ResolvedResume } from "../resume/resolve";
 import { renderResumeHtml, renderResumeText } from "../resume/render";
 import { runQaGate } from "../ats/validate";
@@ -18,6 +19,17 @@ import { buildResumePaths } from "../resume/naming";
 import { estimateCostUSD } from "../claude/client";
 import { newId, normalize } from "../util/id";
 import type { QaReport } from "../qa/types";
+import { hasKeyword } from "../ats/score";
+import { scoreWithCritic, type CriticResult } from "../ats/hiring-critic";
+import {
+  combinedObjective,
+  detectHeadroom,
+  ENABLE_CRITIC,
+  ENABLE_RETAILOR,
+  OBJECTIVE_EPSILON,
+} from "./objective";
+import { buildSuggestions, type Suggestion } from "./suggestions";
+import { RESUME_BASELINE } from "../resume/baseline";
 
 export interface TailorPipelineInput {
   jdText: string;
@@ -29,7 +41,7 @@ export interface TailorPipelineInput {
 }
 
 export interface TailorProgress {
-  key: "analyze" | "tailor" | "render" | "qa" | "save";
+  key: "analyze" | "tailor" | "render" | "qa" | "refine" | "save";
   label: string;
   index: number;
   total: number;
@@ -42,6 +54,7 @@ const PROGRESS_STEPS: { key: TailorProgress["key"]; label: string }[] = [
   { key: "tailor", label: "Selecting & aligning bullets to the JD" },
   { key: "render", label: "Rendering the resume" },
   { key: "qa", label: "Running QA & ATS checks" },
+  { key: "refine", label: "Scoring against the hiring rubric & refining" },
   { key: "save", label: "Saving the tailored version" },
 ];
 
@@ -69,7 +82,59 @@ export interface TailorPipelineResult {
   diffs: WordDiff[];
   paths: { dir: string; html: string; pdf: string; txt: string };
   costUSD: number;
+  /** hiring-rubric critic result for the chosen attempt (null if disabled/failed). */
+  critic: CriticResult | null;
+  /** combined ATS+rubric objective of the chosen attempt (0..1). */
+  objective: number;
+  /** two-channel revision suggestions. */
+  suggestions: Suggestion[];
+  /** number of tailor passes run (1 = no re-tailor). */
+  attempts: number;
 }
+
+type Usage = { input: number; output: number };
+
+interface Attempt {
+  tailor: TailorResult;
+  tailorPromptVer: string;
+  resume: ResolvedResume;
+  html: string;
+  txt: string;
+  qa: QaReport;
+  usage: Usage;
+}
+
+/** One tailor → resolve → render → QA pass (no critic). */
+async function runAttempt(
+  master: Awaited<ReturnType<typeof loadMaster>>,
+  jdText: string,
+  analysis: JdAnalysis,
+  feedback?: TailorFeedback,
+): Promise<Attempt> {
+  const { result: tailor, promptVersion: tailorPromptVer, usage } =
+    await tailorResume(master, jdText, analysis, feedback);
+  const resume = resolveTailor(master, tailor);
+  const html = await renderResumeHtml(resume);
+  const txt = renderResumeText(resume);
+  const qa = runQaGate({ master, resume, html, analysis });
+  return { tailor, tailorPromptVer, resume, html, txt, qa, usage };
+}
+
+/** Score an attempt with the rubric critic; never throws (advisory only). */
+async function scoreCriticSafe(txt: string): Promise<CriticResult | null> {
+  if (!ENABLE_CRITIC) return null;
+  try {
+    return await scoreWithCritic({ resumeText: txt });
+  } catch (e) {
+    console.error("[tailor] critic scoring failed (advisory, ignored):", e);
+    return null;
+  }
+}
+
+const addUsage = (a: Usage, b: Usage): Usage => ({
+  input: a.input + b.input,
+  output: a.output + b.output,
+});
 
 /**
  * Full three-pass conservative tailoring pipeline + persistence.
@@ -98,26 +163,86 @@ export async function runTailorPipeline(
     "Software Engineer"
   ).trim();
 
-  // ---- Pass 2: conservative tailor ----
+  // ---- Pass 2 + resolve + render + QA (attempt 1) ----
   report("tailor");
-  const { result: tailor, promptVersion: tailorPromptVer, usage: u2 } =
-    await tailorResume(master, input.jdText, analysis);
-
-  // ---- Resolve + render ----
+  let attempt = await runAttempt(master, input.jdText, analysis);
   report("render");
-  const resume = resolveTailor(master, tailor);
-  const html = await renderResumeHtml(resume);
-  const txt = renderResumeText(resume);
-
-  // ---- Pass 3: QA gate ----
   report("qa");
-  const qa = runQaGate({ master, resume, html, analysis });
+  let totalUsage = addUsage(u1, attempt.usage);
+  let attempts = 1;
+
+  // ---- Rubric critic (objective function) + bounded truth-guarded re-tailor ----
+  report("refine");
+  let critic = await scoreCriticSafe(attempt.txt);
+  if (critic) totalUsage = addUsage(totalUsage, critic.usage);
+  let objective = combinedObjective(
+    attempt.qa.atsScore,
+    critic?.score.normalized ?? null,
+  );
+  let appliedKeywords: string[] = [];
+  let retailored = false;
+
+  const budget = RESUME_BASELINE.changeBudgetRatio;
+  const headroom1 = detectHeadroom(
+    attempt.qa.keywordCoverage.missingMustHave,
+    master,
+    attempt.txt,
+  );
+  // Only iterate when: re-tailor enabled, attempt 1 is already QA-clean, there
+  // is recoverable evidence in the master to surface, and there is budget room.
+  // Re-tailoring a blocked or budget-maxed attempt would only make it worse.
+  if (
+    ENABLE_RETAILOR &&
+    ENABLE_CRITIC &&
+    attempt.qa.passed &&
+    headroom1.recoverableKeywords.length > 0 &&
+    attempt.qa.changeRatio < budget
+  ) {
+    const feedback: TailorFeedback = {
+      recoverableKeywords: headroom1.recoverableKeywords,
+      rubricGaps: critic?.evaluation.areas_for_improvement ?? [],
+      priorObjectivePct: objective * 100,
+    };
+    const attempt2 = await runAttempt(master, input.jdText, analysis, feedback);
+    totalUsage = addUsage(totalUsage, attempt2.usage);
+    const critic2 = await scoreCriticSafe(attempt2.txt);
+    if (critic2) totalUsage = addUsage(totalUsage, critic2.usage);
+    const objective2 = combinedObjective(
+      attempt2.qa.atsScore,
+      critic2?.score.normalized ?? null,
+    );
+    attempts = 2;
+
+    // Truth filter + tie-break toward attempt 1: adopt attempt 2 ONLY if it
+    // still passes every QA blocker AND beats the objective by a margin (the
+    // critic is noisy — don't churn a working resume for sub-noise gains).
+    if (attempt2.qa.passed && objective2 > objective + OBJECTIVE_EPSILON) {
+      appliedKeywords = headroom1.recoverableKeywords.filter((k) =>
+        hasKeyword(attempt2.txt.toLowerCase(), k),
+      );
+      attempt = attempt2;
+      critic = critic2;
+      objective = objective2;
+      retailored = true;
+    }
+  }
+
+  const { tailor, tailorPromptVer, resume, html, txt, qa } = attempt;
   const diffs = rewordDiffs(resume);
 
-  const costUSD = estimateCostUSD({
-    input: u1.input + u2.input,
-    output: u1.output + u2.output,
+  const finalHeadroom = detectHeadroom(
+    qa.keywordCoverage.missingMustHave,
+    master,
+    txt,
+  );
+  const suggestions = buildSuggestions({
+    critic: critic?.evaluation ?? null,
+    headroom: finalHeadroom,
+    appliedKeywords,
+    retailored,
   });
+
+  const costUSD = estimateCostUSD(totalUsage);
 
   // ---- Upsert application (company+role unique → version bump) ----
   report("save");
@@ -241,6 +366,13 @@ export async function runTailorPipeline(
     qaWarnings: qa.warnings.map((w) => w.message),
     qaPassed: qa.passed,
     promptVersion: `${jdPromptVer}+${tailorPromptVer}`,
+    criticScore: critic?.score.total ?? null,
+    criticReport: critic
+      ? { evaluation: critic.evaluation, score: critic.score, promptVersion: critic.promptVersion }
+      : null,
+    objective,
+    suggestions,
+    attempts,
     isFinal: false,
   });
 
@@ -258,6 +390,10 @@ export async function runTailorPipeline(
     diffs,
     paths: { dir: paths.dir, html: paths.html, pdf: paths.pdf, txt: paths.txt },
     costUSD,
+    critic,
+    objective,
+    suggestions,
+    attempts,
   };
 }
 

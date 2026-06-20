@@ -58,6 +58,10 @@ export async function POST(req: Request) {
           atsScore: result.qa.atsScore,
           qaPassed: result.qa.passed,
           costUSD: result.costUSD,
+          criticScore: result.critic?.score.total ?? null,
+          objective: Math.round(result.objective * 100),
+          attempts: result.attempts,
+          suggestionsCount: result.suggestions.length,
         });
       } catch (e) {
         send({
