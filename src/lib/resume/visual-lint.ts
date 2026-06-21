@@ -75,41 +75,6 @@ export function visualLint(
     ...resume.projects.flatMap((p) => p.bullets),
   ];
 
-  // Orphan-line detection: a bullet that wraps but whose LAST line holds only a
-  // word or two wastes a whole line of vertical space (the main cause of
-  // spilling onto a 2nd page). Estimate lines from char count and flag the ones
-  // where trimming a few characters reclaims a line. Approximate (proportional
-  // font), so it's advisory — it pinpoints the cheap single-page wins.
-  const cpl = b.charsPerLine;
-  const ORPHAN_MAX_LAST_LINE = 22; // last-line chars <= this ≈ 1-3 short words
-  const orphans: { id: string; trim: number; tail: string }[] = [];
-  for (const bul of allBullets) {
-    const len = bul.text.length;
-    const lines = Math.ceil(len / cpl);
-    if (lines < 2) continue;
-    const lastLine = len - (lines - 1) * cpl;
-    if (lastLine > 0 && lastLine <= ORPHAN_MAX_LAST_LINE) {
-      const words = bul.text.trim().split(/\s+/);
-      orphans.push({
-        id: bul.sourceId,
-        trim: lastLine,
-        tail: words.slice(-4).join(" "),
-      });
-    }
-  }
-  if (orphans.length) {
-    findings.push({
-      check: "visual.orphan-lines",
-      severity: "warning",
-      message:
-        `${orphans.length} bullet(s) wrap with a near-empty last line — ~${orphans.length} line(s) reclaimable toward one page. ` +
-        `Trim ~the listed chars from each to save a line: ` +
-        orphans
-          .map((o) => `${o.id} (~${o.trim}ch, ends “…${o.tail}”)`)
-          .join("; "),
-    });
-  }
-
   // Bold density per bullet.
   for (const bul of allBullets) {
     const boldCount = bul.boldTerms.length;

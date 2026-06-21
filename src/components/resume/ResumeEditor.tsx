@@ -1,6 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+// A4 at 96dpi — render the on-screen preview at the SAME width as the exported
+// PDF (and inject the print side-margins) so what you see matches the PDF and
+// the orphan detector. Scaled to fit the panel.
+const A4_WIDTH_PX = 794;
 
 export interface ResumeEditorProps {
   resumeVersionId: string;
@@ -29,7 +34,35 @@ export function ResumeEditor({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const previewWrapRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  const [docHeight, setDocHeight] = useState(1123);
+
   const dirty = draftHtml !== savedHtml;
+
+  // Render the preview at A4 width (with the print side-margins forced on
+  // screen) so its line-wrapping matches the exported PDF, then scale to fit.
+  const previewSrc = useMemo(
+    () =>
+      draftHtml.includes("</head>")
+        ? draftHtml.replace(
+            "</head>",
+            "<style>@media screen{body{margin:0 2.5rem !important}}</style></head>",
+          )
+        : draftHtml,
+    [draftHtml],
+  );
+
+  useEffect(() => {
+    if (mode !== "preview") return;
+    const el = previewWrapRef.current;
+    if (!el) return;
+    const update = () => setScale(Math.min(1, el.clientWidth / A4_WIDTH_PX));
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode]);
 
   useEffect(() => {
     setSavedHtml(initialHtml);
@@ -136,11 +169,35 @@ export function ResumeEditor({
       </div>
 
       {mode === "preview" ? (
-        <iframe
-          title="resume preview"
-          srcDoc={draftHtml}
-          className={`${heightClass} w-full rounded-b-md bg-white`}
-        />
+        <div
+          ref={previewWrapRef}
+          className={`${heightClass} w-full overflow-auto rounded-b-md bg-neutral-200`}
+        >
+          <div style={{ height: docHeight * scale }}>
+            <iframe
+              title="resume preview"
+              srcDoc={previewSrc}
+              onLoad={(e) => {
+                try {
+                  const h = e.currentTarget.contentDocument?.body?.scrollHeight;
+                  // Show at least a full A4 page so the page boundary (and any
+                  // overflow onto a 2nd page) is visible.
+                  if (h && h > 0) setDocHeight(Math.max(1123, h));
+                } catch {
+                  /* cross-origin guard; srcDoc is same-origin so this is safe */
+                }
+              }}
+              style={{
+                width: A4_WIDTH_PX,
+                height: docHeight,
+                border: 0,
+                background: "white",
+                transform: `scale(${scale})`,
+                transformOrigin: "top left",
+              }}
+            />
+          </div>
+        </div>
       ) : (
         <textarea
           value={draftHtml}

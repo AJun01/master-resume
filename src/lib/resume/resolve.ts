@@ -24,6 +24,10 @@ export interface ResolvedBulletDecision {
   section: "experience" | "project";
   /** false = extended-pool bullet (not part of the verified baseline). */
   defaultInclude: boolean;
+  /** Master role tags (e.g. FSE, SWE, AI Engineer) — used for role-fit ranking. */
+  roles: string[];
+  /** Master domain tag (e.g. "frontend", "backend / full-stack"). */
+  domain: string;
 }
 
 export interface ResolvedExperience {
@@ -218,6 +222,8 @@ export function resolveTailor(
         included: include && action !== "exclude",
         section: "experience",
         defaultInclude: m.default_include !== false,
+        roles: m.roles ?? [],
+        domain: m.domain ?? "",
       };
     });
 
@@ -276,6 +282,8 @@ export function resolveTailor(
         included: include && action !== "exclude",
         section: "project",
         defaultInclude: m.default_include !== false,
+        roles: m.roles ?? [],
+        domain: m.domain ?? "",
       };
     });
 

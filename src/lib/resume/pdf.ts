@@ -11,7 +11,7 @@ import type { QaFinding } from "../qa/types";
  * Google Chrome that's already installed on the machine (`channel: "chrome"`)
  * before giving up with an actionable error.
  */
-async function launchBrowser(): Promise<Browser> {
+export async function launchBrowser(): Promise<Browser> {
   // Lazy import keeps puppeteer out of the edge/client bundle.
   const puppeteer = (await import("puppeteer")).default;
   const baseOpts: LaunchOptions = {

@@ -10,10 +10,29 @@ const GENERIC_HEADS = new Set([
   "concept", "concepts", "application", "applications", "environment",
   "environments", "stack", "experience", "knowledge", "ability", "abilities",
   "capability", "capabilities", "skill", "skills",
+  // credential / generic-competency heads ("Computer Science degree" → match
+  // "computer science"; "programming fundamentals" → match "programming").
+  "degree", "degrees", "fundamental", "fundamentals", "basics", "proficiency",
+  "expertise", "familiarity", "understanding", "background",
 ]);
 
 const STOP = new Set(["and", "or", "of", "the", "a", "an", "for", "with", "in",
-  "to", "on", "like", "etc", "using", "based"]);
+  "to", "on", "like", "etc", "using", "based", "strong", "solid", "good",
+  "excellent", "deep"]);
+
+/**
+ * Universal soft skills / baseline competencies a JD lists but which every
+ * engineer implicitly has — they are NOT resume keyword gaps and must never be
+ * treated as "missing" (they'd wrongly drag the ATS score and surface as
+ * structural gaps / Learning-Project items).
+ */
+const SOFT_REQUIREMENT_RE =
+  /(programming fundamentals|fundamentals?|problem[-\s]?solving|debugging|troubleshoot\w*|communication|teamwork|team\s?player|collaborat\w*|self[-\s]?start\w*|self[-\s]?motivat\w*|ownership|fast\s+learner|quick\s+learner|willing\w*\s+to\s+learn|eager\w*\s+to\s+learn|passion\w*|curiosit\w*|curious|attention\s+to\s+detail|detail[-\s]?oriented|time\s+management|work\s+ethic|adaptab\w*|interpersonal|critical\s+thinking|hunger|mentality|spirit|self[-\s]?starter)/i;
+
+/** True if the JD "requirement" is a universal soft skill, not a real keyword. */
+export function isSoftRequirement(keyword: string): boolean {
+  return SOFT_REQUIREMENT_RE.test(keyword);
+}
 
 /** Crude plural stemmer — enough for coverage matching (raw includes() backs it up). */
 function stem(t: string): string {
@@ -69,8 +88,11 @@ export function scoreCoverage(
 ): CoverageResult {
   const hay = resumeText.toLowerCase();
 
-  const must = dedupe(analysis.must_have_keywords);
-  const nice = dedupe(analysis.nice_to_have_keywords);
+  // Drop universal soft skills (debugging, problem solving, self-starter, …) —
+  // they're not resume keyword gaps; counting them as "missing" would wrongly
+  // lower the score and surface absurd "you lack X" suggestions.
+  const must = dedupe(analysis.must_have_keywords).filter((k) => !isSoftRequirement(k));
+  const nice = dedupe(analysis.nice_to_have_keywords).filter((k) => !isSoftRequirement(k));
 
   const missingMust = must.filter((k) => !hasKeyword(hay, k));
   const missingNice = nice.filter((k) => !hasKeyword(hay, k));

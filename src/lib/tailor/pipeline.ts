@@ -13,7 +13,6 @@ import { tailorResume, type TailorResult } from "../claude/tailor";
 import type { TailorFeedback } from "../claude/prompts/tailor-v2";
 import { resolveTailor, type ResolvedResume } from "../resume/resolve";
 import { enforceDensityBudget } from "../resume/density";
-import { tightenOrphans } from "../resume/orphan-fix";
 import { renderResumeHtml, renderResumeText } from "../resume/render";
 import { runQaGate } from "../ats/validate";
 import { rewordDiffs, type WordDiff } from "../quality/diff-check";
@@ -29,7 +28,6 @@ import {
   detectHeadroom,
   ENABLE_CRITIC,
   ENABLE_FIT_CRITIC,
-  ENABLE_ORPHAN_FIX,
   ENABLE_RETAILOR,
   OBJECTIVE_EPSILON,
   RETAILOR_FIT_CEILING,
@@ -279,20 +277,6 @@ export async function runTailorPipeline(
       fit = fit2;
       objective = objective2;
       retailored = true;
-    }
-  }
-
-  // Auto-fix orphan lines on the chosen attempt: tighten bullets that wrap a
-  // 1-2 word orphan, reclaiming vertical space to stay one page. Fact-guarded
-  // (metrics preserved) and advisory, so it can re-render but never breaks.
-  if (ENABLE_ORPHAN_FIX) {
-    const fix = await tightenOrphans(attempt.resume, master);
-    if (fix.fixedCount > 0) {
-      totalUsage = addUsage(totalUsage, fix.usage);
-      const html2 = await renderResumeHtml(attempt.resume);
-      const txt2 = renderResumeText(attempt.resume);
-      const qa2 = runQaGate({ master, resume: attempt.resume, html: html2, analysis });
-      attempt = { ...attempt, html: html2, txt: txt2, qa: qa2 };
     }
   }
 

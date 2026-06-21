@@ -39,8 +39,6 @@ export const RETAILOR_FIT_CEILING = numEnv("RETAILOR_FIT_CEILING", 0.85);
 export const ENABLE_CRITIC = process.env.ENABLE_CRITIC !== "0";
 export const ENABLE_FIT_CRITIC = process.env.ENABLE_FIT_CRITIC !== "0";
 export const ENABLE_RETAILOR = process.env.ENABLE_RETAILOR !== "0";
-/** Auto-tighten orphan-line bullets so the resume stays one page. */
-export const ENABLE_ORPHAN_FIX = process.env.ENABLE_ORPHAN_FIX !== "0";
 
 /**
  * Combined objective in 0..1, blending ATS coverage, the rubric critic, and the
@@ -103,7 +101,8 @@ export function detectHeadroom(
   return { recoverableKeywords, absentKeywords };
 }
 
-/** Lowercase blob of every master bullet's text + keywords (included or not). */
+/** Lowercase blob of every master bullet's text + keywords + skills + education
+ *  (so credential/degree requirements like "Computer Science degree" match). */
 function masterKeywordBlob(master: Master): string {
   const parts: string[] = [];
   for (const { bullet } of allBullets(master)) {
@@ -111,6 +110,10 @@ function masterKeywordBlob(master: Master): string {
     parts.push(...bullet.keywords);
   }
   for (const group of Object.values(master.skills)) parts.push(...group.items);
+  for (const e of master.education) {
+    parts.push(e.credential);
+    if (e.institution) parts.push(e.institution);
+  }
   return parts.join(" \n ").toLowerCase();
 }
 

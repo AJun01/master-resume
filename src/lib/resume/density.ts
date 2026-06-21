@@ -1,4 +1,4 @@
-import type { JdAnalysis } from "../ats/jd-analyzer";
+import { archetypeToRole, type JdAnalysis } from "../ats/jd-analyzer";
 import { hasKeyword } from "../ats/score";
 import { RESUME_BASELINE } from "./baseline";
 import type { ResolvedResume, ResolvedBulletDecision } from "./resolve";
@@ -6,6 +6,12 @@ import type { ResolvedResume, ResolvedBulletDecision } from "./resolve";
 // A proven baseline bullet gets a small edge — a TIEBREAKER, not a veto, so a
 // clearly more JD-relevant extended bullet can still take its slot.
 const BASELINE_TIEBREAK = 4;
+// A bullet whose role tag matches the JD's role archetype (e.g. an FSE bullet
+// for a frontend/full-stack JD) is boosted — this is what surfaces frontend
+// bullets for a frontend role even when their text only loosely overlaps the
+// keyword list.
+const ROLE_MATCH_BONUS = 6;
+const DOMAIN_MATCH_BONUS = 4;
 
 // Filler words that shouldn't count as JD "theme" signal.
 const STOP = new Set([
@@ -80,12 +86,26 @@ export function enforceDensityBudget(
   if (included.length <= max) return resume;
 
   const jdTerms = jdThemeWeights(jdText);
+  const archetypeRole = archetypeToRole(analysis.role_archetype);
+  // Domain words to reward for the role (so e.g. a frontend JD lifts bullets
+  // whose master domain is "frontend"/"ui", not just keyword-text matches).
+  const domainRe =
+    analysis.role_archetype === "frontend" ||
+    analysis.role_archetype === "fullstack"
+      ? /front-?end|\bui\b|\bux\b/i
+      : analysis.role_archetype === "ai_ml"
+        ? /\bai\b|agent|llm|ml\b|rag/i
+        : analysis.role_archetype === "data"
+          ? /data|etl|pipeline|warehouse/i
+          : null;
+
   const scoreOf = new Map<string, number>();
   for (const d of included) {
-    scoreOf.set(
-      d.sourceId,
-      relevance(d.text, analysis, jdTerms) + (d.defaultInclude ? BASELINE_TIEBREAK : 0),
-    );
+    let s = relevance(d.text, analysis, jdTerms);
+    if (d.defaultInclude) s += BASELINE_TIEBREAK;
+    if (archetypeRole && d.roles.includes(archetypeRole)) s += ROLE_MATCH_BONUS;
+    if (domainRe && domainRe.test(d.domain)) s += DOMAIN_MATCH_BONUS;
+    scoreOf.set(d.sourceId, s);
   }
   const score = (d: ResolvedBulletDecision) => scoreOf.get(d.sourceId) ?? 0;
 
