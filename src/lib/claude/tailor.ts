@@ -10,9 +10,22 @@ import type { Master } from "../master/schema";
 import type { JdAnalysis } from "../ats/jd-analyzer";
 import { archetypeToRole } from "../ats/jd-analyzer";
 
+// Map common model drift in the `action` field back to a valid enum value
+// (the model sometimes emits "include", "add", "modify", etc.). Unknown values
+// default to "keep" — the conservative choice (verbatim master text).
+const ACTION_ALIASES: Record<string, "keep" | "reorder" | "reword" | "exclude"> = {
+  keep: "keep", include: "keep", add: "keep", retain: "keep", unchanged: "keep",
+  reorder: "reorder", move: "reorder",
+  reword: "reword", modify: "reword", edit: "reword", rewrite: "reword", update: "reword",
+  exclude: "exclude", remove: "exclude", omit: "exclude", drop: "exclude", delete: "exclude",
+};
+
 export const tailoredBulletSchema = z.object({
   source_id: z.string(),
-  action: z.enum(["keep", "reorder", "reword", "exclude"]),
+  action: z.preprocess(
+    (v) => (typeof v === "string" ? (ACTION_ALIASES[v.toLowerCase()] ?? "keep") : v),
+    z.enum(["keep", "reorder", "reword", "exclude"]),
+  ),
   // Optional: keep/reorder/exclude text is restored from the master in resolve,
   // so the model only needs to emit text for reword. Defaulting to "" lets it
   // omit text for unchanged bullets, which keeps the output well under the cap
@@ -21,6 +34,22 @@ export const tailoredBulletSchema = z.object({
   bold_terms: z.array(z.string()).default([]),
   change_reason: z.string().default(""),
 });
+
+/**
+ * skills_order should be { groupKey: string[] }. The model sometimes returns an
+ * object (or other shape) per group; coerce anything non-array to [] so resolve
+ * falls back to the master's skill order (low-stakes, never breaks the run).
+ */
+const skillsOrderSchema = z.preprocess((v) => {
+  if (!v || typeof v !== "object") return {};
+  const out: Record<string, string[]> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    out[k] = Array.isArray(val)
+      ? (val.filter((x) => typeof x === "string") as string[])
+      : [];
+  }
+  return out;
+}, z.record(z.array(z.string())).default({}));
 
 export const tailoredExperienceSchema = z.object({
   company: z.string(),
@@ -37,7 +66,7 @@ export const tailoredProjectSchema = z.object({
 
 export const tailorResultSchema = z.object({
   overall_strategy: z.string().default(""),
-  skills_order: z.record(z.array(z.string())).default({}),
+  skills_order: skillsOrderSchema,
   experience: z.array(tailoredExperienceSchema).default([]),
   projects: z.array(tailoredProjectSchema).default([]),
   omissions: z

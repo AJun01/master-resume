@@ -10,7 +10,11 @@ export function getClaude(): Anthropic {
       "ANTHROPIC_API_KEY is not set. Add it to .env.local (see .env.local.example).",
     );
   }
-  if (!client) client = new Anthropic({ apiKey });
+  // maxRetries: the SDK retries 429/5xx/overloaded (529) with exponential
+  // backoff. Bump above the default (2) so a transient Anthropic overload is
+  // absorbed instead of failing the tailor run. Longer overall timeout to match.
+  if (!client)
+    client = new Anthropic({ apiKey, maxRetries: 5, timeout: 120_000 });
   return client;
 }
 
@@ -61,11 +65,14 @@ export async function callStructured<S extends z.ZodTypeAny>(
   let lastErr: Error | null = null;
   let usage = { input: 0, output: 0 };
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const MAX_ATTEMPTS = 3;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    // On a retry, feed back the EXACT validation errors so the model fixes the
+    // specific fields it got wrong (not just "return valid JSON").
     const userContent =
       attempt === 0
         ? opts.user
-        : `${opts.user}\n\nIMPORTANT: Your previous response was not valid JSON matching the required schema. Return ONLY the JSON object, no prose, no markdown fences.`;
+        : `${opts.user}\n\nIMPORTANT: Your previous response failed schema validation with these errors:\n${lastErr?.message}\n\nReturn ONLY a corrected JSON object that fixes those exact issues — no prose, no markdown fences. Use only the allowed enum values and the exact field types (e.g. arrays where arrays are required).`;
 
     // NOTE: `temperature` is intentionally omitted. Newer Claude models
     // (e.g. claude-opus-4-8) deprecate it and reject the request if sent.

@@ -15,6 +15,7 @@ import { StatusControl } from "@/components/applications/StatusControl";
 import { ApplicationWorkspace } from "@/components/applications/ApplicationWorkspace";
 import { QaPanel } from "@/components/tailor/QaPanel";
 import { LearningProjectPanel } from "@/components/applications/LearningProjectPanel";
+import { ApplicationDraftPanel } from "@/components/applications/ApplicationDraftPanel";
 import { SuggestionsPanel } from "@/components/tailor/SuggestionsPanel";
 import { DiffPanel } from "@/components/tailor/DiffPanel";
 import { loadMaster } from "@/lib/master/validate";
@@ -186,6 +187,8 @@ export default async function ApplicationDetail({
           {latest && showLearningProject && (
             <LearningProjectPanel applicationId={app.id} gaps={learningGaps} />
           )}
+
+          <ApplicationDraftPanel applicationId={app.id} />
 
           {suggestions.length > 0 && (
             <SuggestionsPanel suggestions={suggestions} />

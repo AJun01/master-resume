@@ -68,10 +68,13 @@ export async function POST(req: Request) {
           suggestionsCount: result.suggestions.length,
         });
       } catch (e) {
-        send({
-          type: "error",
-          message: e instanceof Error ? e.message : "Tailoring failed",
-        });
+        const raw = e instanceof Error ? e.message : "Tailoring failed";
+        // Anthropic transient capacity errors → friendly, actionable message.
+        const friendly =
+          /overload|529|rate.?limit|429|too many requests/i.test(raw)
+            ? "Anthropic's API is busy right now (temporary overload). Wait a moment and try again — your input is fine."
+            : raw;
+        send({ type: "error", message: friendly });
       } finally {
         controller.close();
       }
