@@ -19,6 +19,15 @@ const config: Config = {
         serif: ['"Times New Roman"', "Times", "serif"],
         mono: ['"SF Mono"', '"Fira Code"', "Consolas", "monospace"],
       },
+      keyframes: {
+        mblink: {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: ".25" },
+        },
+      },
+      animation: {
+        mblink: "mblink 2.4s ease-in-out infinite",
+      },
     },
   },
   plugins: [],
