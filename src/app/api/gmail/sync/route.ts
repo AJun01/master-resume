@@ -14,8 +14,15 @@ export async function POST(req: Request) {
   }
   try {
     const result = await runGmailSync();
-    // If invoked as a form POST (board button), redirect back with a summary.
     const accept = req.headers.get("accept") ?? "";
+    // Token was rejected and cleared mid-sync → send the user to re-authorize.
+    if (result.error && /reconnect|expired|not connected/i.test(result.error)) {
+      if (accept.includes("text/html")) {
+        return NextResponse.redirect(new URL("/api/gmail/oauth", req.url), 303);
+      }
+      return NextResponse.json(result, { status: 401 });
+    }
+    // If invoked as a form POST (board button), redirect back with a summary.
     if (accept.includes("text/html")) {
       const q = new URLSearchParams({
         gmail: "synced",

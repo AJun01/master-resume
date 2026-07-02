@@ -3,7 +3,7 @@ import { db } from "../db";
 import { applications, emailEvents } from "../db/schema";
 import type { ApplicationStatus } from "../db/schema";
 import { TERMINAL_STATUSES } from "../db/schema";
-import { getGmail } from "./client";
+import { getGmail, disconnectGmail, isInvalidGrant } from "./client";
 import { parseEmail } from "../claude/parse-email";
 import { matchApplication } from "./match";
 import { transitionStatus } from "../applications/status";
@@ -73,12 +73,27 @@ export async function runGmailSync(): Promise<SyncResult> {
     skipped: 0,
   };
 
-  const list = await gmail.users.messages.list({
-    userId: "me",
-    q: SEARCH_QUERY,
-    maxResults: 25,
-  });
-  const messages = list.data.messages ?? [];
+  let messages: { id?: string | null }[];
+  try {
+    const list = await gmail.users.messages.list({
+      userId: "me",
+      q: SEARCH_QUERY,
+      maxResults: 25,
+    });
+    messages = list.data.messages ?? [];
+  } catch (e) {
+    // The refresh token was rejected (expired/revoked). Drop it so the UI shows
+    // "not connected" and the next sync sends the user back through OAuth.
+    if (isInvalidGrant(e)) {
+      await disconnectGmail();
+      return {
+        ...result,
+        error:
+          "Gmail authorization expired — please reconnect (click Sync / Connect Gmail to re-authorize).",
+      };
+    }
+    throw e;
+  }
   result.scanned = messages.length;
   if (!messages.length) return result;
 

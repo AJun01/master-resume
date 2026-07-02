@@ -1,10 +1,10 @@
 @media print {
+  /* Natural top-down flow — NOT vertically centered. Centering with a fixed
+     100vh height clips the TOP and spills a blank 2nd page the instant content
+     is even slightly over one page. Top-align flows overflow to the bottom
+     instead, so the header never gets cut off. */
   body {
-    display: flex;
-    flex-direction: column;
-    justify-content: center; /* 垂直居中 */
-    height: 100vh; /* 填满一页纸的高度 */
-    margin: 0 2.5rem 0; /* 去掉默认外边距 */
+    margin: 1rem 2.5rem; /* small top/bottom + side page margins */
   }
 
   @page {

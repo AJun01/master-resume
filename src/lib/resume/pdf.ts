@@ -52,6 +52,37 @@ export async function launchBrowser(): Promise<Browser> {
 }
 
 /**
+ * Neutralize the legacy print layout that vertically-centers the page with a
+ * fixed `height: 100vh` + `justify-content: center`. That layout clips the
+ * header off the top and spills a blank 2nd page the instant content is even a
+ * hair over one page. We override it to natural top-down flow.
+ *
+ * This runs at PDF-generation time so it fixes ALREADY-STORED resumes (whose
+ * HTML baked in the old CSS) without needing to re-tailor — newly rendered
+ * resumes already carry the fixed style.css. `!important` + late source order
+ * guarantees the override wins.
+ */
+const PRINT_LAYOUT_OVERRIDE = `<style id="pdf-print-fix">@media print {
+  body {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    justify-content: initial !important;
+    margin: 1rem 2.5rem !important;
+  }
+}</style>`;
+
+function injectPrintFix(html: string): string {
+  if (html.includes("</head>")) {
+    return html.replace("</head>", `${PRINT_LAYOUT_OVERRIDE}</head>`);
+  }
+  if (html.includes("</body>")) {
+    return html.replace("</body>", `${PRINT_LAYOUT_OVERRIDE}</body>`);
+  }
+  return html + PRINT_LAYOUT_OVERRIDE;
+}
+
+/**
  * Render the SSOT HTML to a text-based A4 PDF using puppeteer, and measure
  * whether it stays a single page. PDF is generated from the exact same HTML
  * that previews in the UI, so visual fidelity matches the verified resume.
@@ -65,7 +96,8 @@ export async function htmlToPdf(html: string): Promise<{
 
   try {
     const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "load" });
+    await page.emulateMediaType("print");
+    await page.setContent(injectPrintFix(html), { waitUntil: "load" });
 
     // Measure rendered height at A4 width to estimate page count.
     const metrics = await page.evaluate(() => {

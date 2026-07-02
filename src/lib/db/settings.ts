@@ -22,6 +22,10 @@ export async function setSetting(key: string, value: string): Promise<void> {
     });
 }
 
+export async function deleteSetting(key: string): Promise<void> {
+  await db.delete(settings).where(eq(settings.key, key));
+}
+
 export const SETTING_KEYS = {
   gmailRefreshToken: "gmail_refresh_token",
   gmailLastHistoryId: "gmail_last_history_id",

@@ -1,6 +1,11 @@
 import { google } from "googleapis";
 import type { OAuth2Client } from "google-auth-library";
-import { getSetting, setSetting, SETTING_KEYS } from "../db/settings";
+import {
+  getSetting,
+  setSetting,
+  deleteSetting,
+  SETTING_KEYS,
+} from "../db/settings";
 
 const SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"];
 
@@ -45,5 +50,27 @@ export async function getGmail() {
 }
 
 export async function isConnected(): Promise<boolean> {
-  return (await getSetting(SETTING_KEYS.gmailRefreshToken)) != null;
+  const t = await getSetting(SETTING_KEYS.gmailRefreshToken);
+  return t != null && t !== "";
+}
+
+/** Forget the stored refresh token (e.g. after Google rejects it). */
+export async function disconnectGmail(): Promise<void> {
+  await deleteSetting(SETTING_KEYS.gmailRefreshToken);
+}
+
+/**
+ * True when an error from a Gmail/OAuth call means the refresh token is no
+ * longer usable (expired/revoked) — Google returns `invalid_grant`. This is the
+ * signal to drop the token and ask the user to reconnect.
+ */
+export function isInvalidGrant(err: unknown): boolean {
+  const e = err as {
+    message?: string;
+    response?: { data?: { error?: string } };
+  };
+  return (
+    e?.response?.data?.error === "invalid_grant" ||
+    /invalid_grant/i.test(e?.message ?? "")
+  );
 }

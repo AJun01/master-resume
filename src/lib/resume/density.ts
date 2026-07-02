@@ -13,6 +13,26 @@ const BASELINE_TIEBREAK = 4;
 const ROLE_MATCH_BONUS = 6;
 const DOMAIN_MATCH_BONUS = 4;
 
+// --- One-page line budget (the real constraint is rendered HEIGHT, not bullet
+// count). A flat bullet cap fails because a resume that spreads its bullets over
+// MORE company/project blocks spends extra vertical space on section headers
+// (company line + role title + block margin) and overflows even at the same
+// bullet count. So we budget by estimated rendered LINES:
+//
+//     cost = Σ ceil(bulletChars / CHARS_PER_LINE) + SECTION_OVERHEAD × #sections
+//
+// Calibrated against two real renders at 12.5px on A4: a 23-bullet/5-section
+// resume that filled exactly one page (cost 90) and a 23-bullet/6-section one
+// that spilled 3 bullets onto page 2 (cost 95). The fixed header/education/
+// skills block is ~constant across resumes, so it's folded into PAGE_BUDGET.
+const CHARS_PER_LINE = 100; // ~chars before wrap at this font/width
+const SECTION_OVERHEAD = 8; // line-equivalents per company/project block
+const PAGE_BUDGET = 88; // max (bullet-lines + section overhead) for one page
+
+function bulletLines(text: string): number {
+  return Math.max(1, Math.ceil(text.length / CHARS_PER_LINE));
+}
+
 // Filler words that shouldn't count as JD "theme" signal.
 const STOP = new Set([
   "and", "or", "of", "the", "a", "an", "for", "with", "in", "to", "on", "at",
@@ -83,7 +103,23 @@ export function enforceDensityBudget(
 ): ResolvedResume {
   const max = RESUME_BASELINE.totalBulletsRange.max;
   const included = resume.allDecisions.filter((d) => d.included);
-  if (included.length <= max) return resume;
+
+  // Map each bullet to its section (company / project id) so we can charge the
+  // header overhead once per active section.
+  const sectionOf = new Map<string, string>();
+  for (const e of resume.experience)
+    for (const b of e.bullets) sectionOf.set(b.sourceId, `exp:${e.company}`);
+  for (const p of resume.projects)
+    for (const b of p.bullets) sectionOf.set(b.sourceId, `proj:${p.id}`);
+  const sectionKey = (d: ResolvedBulletDecision) =>
+    sectionOf.get(d.sourceId) ?? "?";
+
+  // Current rendered cost (bullet lines + per-section overhead). Skip the whole
+  // pass only when we're under BOTH the bullet cap and the one-page line budget.
+  const fullCost =
+    included.reduce((s, d) => s + bulletLines(d.text), 0) +
+    SECTION_OVERHEAD * new Set(included.map(sectionKey)).size;
+  if (included.length <= max && fullCost <= PAGE_BUDGET) return resume;
 
   const jdTerms = jdThemeWeights(jdText);
   const archetypeRole = archetypeToRole(analysis.role_archetype);
@@ -110,7 +146,24 @@ export function enforceDensityBudget(
   const score = (d: ResolvedBulletDecision) => scoreOf.get(d.sourceId) ?? 0;
 
   const ranked = [...included].sort((a, b) => score(b) - score(a));
-  const keep = new Set(ranked.slice(0, max).map((d) => d.sourceId));
+
+  // Greedily admit the highest-relevance bullets while staying within BOTH the
+  // bullet cap and the one-page line budget. A bullet's cost is its wrapped
+  // lines plus, if it's the first kept bullet of its section, that section's
+  // header overhead — so spreading bullets across many companies costs more,
+  // exactly as it does on the rendered page.
+  const keep = new Set<string>();
+  const activeSections = new Set<string>();
+  let cost = 0;
+  for (const d of ranked) {
+    if (keep.size >= max) break;
+    const sec = sectionKey(d);
+    const add = bulletLines(d.text) + (activeSections.has(sec) ? 0 : SECTION_OVERHEAD);
+    if (cost + add > PAGE_BUDGET) continue; // skip; a cheaper later bullet may still fit
+    keep.add(d.sourceId);
+    activeSections.add(sec);
+    cost += add;
+  }
 
   // --- change-budget guardrail on baseline drops ---
   const baseline = included.filter((d) => d.defaultInclude);

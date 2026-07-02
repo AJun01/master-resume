@@ -47,7 +47,7 @@ export function ResumeEditor({
       draftHtml.includes("</head>")
         ? draftHtml.replace(
             "</head>",
-            "<style>@media screen{body{margin:0 2.5rem !important}}</style></head>",
+            "<style>@media screen{body{margin:1rem 2.5rem !important}}</style></head>",
           )
         : draftHtml,
     [draftHtml],
