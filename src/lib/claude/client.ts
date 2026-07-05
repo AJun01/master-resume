@@ -1,4 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
+import fs from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 
 let client: Anthropic | null = null;
@@ -68,6 +70,13 @@ interface CallOptions<S extends z.ZodTypeAny> {
    * feedback, retry error notes) in `user`, which stays after the prefix.
    */
   cachedUser?: string;
+  /**
+   * Extended-thinking token budget for THIS call. Default 0 = disabled (this
+   * pipeline is deterministic structured extraction; sonnet-5's adaptive
+   * default once burned ~17K output tokens/call on invisible thinking).
+   * Set > 0 to experiment — thinking bills as output, so budget it.
+   */
+  thinkingBudget?: number;
 }
 
 /**
@@ -111,10 +120,24 @@ export async function callStructured<S extends z.ZodTypeAny>(
     }
     content.push({ type: "text", text: userContent });
 
-    const resp = await claude.messages.create(
+    // STREAMING, not create(): a long tailor generation (5-10K output tokens)
+    // can exceed the SDK's fixed request timeout. With create() that meant
+    // timeout → auto-retry → timeout … while Anthropic billed EVERY attempt
+    // in full (once observed as 6 × 120s ≈ $1+ for zero output). A stream
+    // keeps data flowing, so there is no dead-air timeout and exactly one
+    // billed attempt. Client aborts still propagate via the signal.
+    const msgStream = claude.messages.stream(
       {
         model,
         max_tokens: maxTokens,
+        // Newer models (sonnet-5+) enable adaptive extended thinking BY
+        // DEFAULT. Thinking tokens bill as output and were observed eating
+        // ~17K of a 20K budget on the tailor call (truncating the actual
+        // JSON). Default off; opt in per call with an explicit budget.
+        thinking:
+          opts.thinkingBudget && opts.thinkingBudget > 0
+            ? { type: "enabled", budget_tokens: opts.thinkingBudget }
+            : { type: "disabled" },
         system: [
           {
             type: "text",
@@ -124,8 +147,9 @@ export async function callStructured<S extends z.ZodTypeAny>(
         ],
         messages: [{ role: "user", content }],
       },
-      { signal: activeSignal ?? undefined },
+      { signal: activeSignal ?? undefined, timeout: 600_000 },
     );
+    const resp = await msgStream.finalMessage();
 
     // Fold cache traffic into the input figure at its billed rate so the
     // cost estimate stays honest: cache writes bill at 1.25×, reads at 0.1×.
@@ -139,8 +163,84 @@ export async function callStructured<S extends z.ZodTypeAny>(
       output: usage.output + (u?.output_tokens ?? 0),
     };
 
+    // Every model call is visible in the server terminal — token burn is
+    // never a black box. `attempt>0` lines flag schema-validation retries.
+    const callCost = estimateCostUSD({
+      input: Math.round(effectiveInput),
+      output: u?.output_tokens ?? 0,
+    });
+    // Content block anatomy in the log line: if a thinking block is eating
+    // the output budget, `blocks=` exposes it immediately.
+    const blockSummary = resp.content
+      .map((c) =>
+        c.type === "text"
+          ? `text(${(c as { text: string }).text.length}ch)`
+          : c.type,
+      )
+      .join(",");
+    console.log(
+      `[claude] ${model} attempt=${attempt} in=${u?.input_tokens ?? 0}` +
+        ` cacheWrite=${u?.cache_creation_input_tokens ?? 0}` +
+        ` cacheRead=${u?.cache_read_input_tokens ?? 0}` +
+        ` out=${u?.output_tokens ?? 0} stop=${resp.stop_reason}` +
+        ` blocks=${blockSummary} ~$${callCost.toFixed(3)}`,
+    );
+
     const textPart = resp.content.find((c) => c.type === "text");
     const raw = textPart && "text" in textPart ? textPart.text : "";
+
+    // DEBUG CAPTURE: any failed attempt dumps the full raw response to
+    // data/debug/ (git- and watcher-ignored) so failures are inspectable
+    // instead of guessed at.
+    const dumpFailure = (reason: string) => {
+      try {
+        const dir = path.join(process.cwd(), "data", "debug");
+        fs.mkdirSync(dir, { recursive: true });
+        const file = path.join(
+          dir,
+          `claude-fail-${new Date().toISOString().replace(/[:.]/g, "-")}-a${attempt}.json`,
+        );
+        fs.writeFileSync(
+          file,
+          JSON.stringify(
+            {
+              reason,
+              model,
+              attempt,
+              stop_reason: resp.stop_reason,
+              usage: u,
+              blocks: resp.content.map((c) => ({
+                type: c.type,
+                preview:
+                  c.type === "text"
+                    ? undefined
+                    : JSON.stringify(c).slice(0, 500),
+              })),
+              rawText: raw,
+            },
+            null,
+            2,
+          ),
+          "utf8",
+        );
+        console.error(`[claude] attempt failed (${reason}) — raw response dumped to ${file}`);
+      } catch {
+        // debug capture must never break the run
+      }
+    };
+
+    // Output hit the max_tokens ceiling → the JSON is truncated. Parsing is
+    // pointless, and a generic "invalid JSON" retry hint makes the model
+    // repeat the same overlong answer. Tell it exactly how to compress.
+    if (resp.stop_reason === "max_tokens") {
+      dumpFailure("max_tokens");
+      lastErr = new Error(
+        "Your previous response was CUT OFF at the output token limit — it was too long, not malformed. " +
+          "Return the SAME JSON but compact: omit every optional or empty field (e.g. `text` for keep/reorder/exclude items), " +
+          "keep every free-text field (change_reason, strategy, reasons) under 15 words, and output nothing but the JSON object.",
+      );
+      continue;
+    }
 
     try {
       const json = JSON.parse(extractJson(raw));
@@ -151,8 +251,10 @@ export async function callStructured<S extends z.ZodTypeAny>(
           .map((i) => `${i.path.join(".")}: ${i.message}`)
           .join("; ")}`,
       );
+      dumpFailure("schema-validation");
     } catch (e) {
       lastErr = new Error(`JSON parse failed: ${(e as Error).message}`);
+      dumpFailure("json-parse");
     }
   }
 

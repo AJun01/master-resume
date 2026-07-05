@@ -107,15 +107,23 @@ export async function tailorResume(
     priorityHints,
     feedback,
   });
+  // Optional experiment knob: TAILOR_THINKING_BUDGET=4000 enables a capped
+  // extended-thinking budget on the tailor pass only (bills as output tokens).
+  // Measure objective-score delta vs cost before adopting; default off.
+  const thinkingBudget = Number(process.env.TAILOR_THINKING_BUDGET) || 0;
+
   const { data, usage } = await callStructured({
     system: TAILOR_SYSTEM,
     cachedUser: prefix,
     user: rest,
+    thinkingBudget,
     schema: tailorResultSchema,
     temperature: 0,
     // Headroom for a large master. Output is dominated by the per-bullet list;
-    // with text omitted for unchanged bullets this is plenty.
-    maxTokens: 16000,
+    // with text omitted for unchanged bullets this is plenty. (Raised from 16K
+    // after sonnet-5 hit the ceiling; the compactness reminder in the prompt +
+    // the max_tokens-aware retry in callStructured are the real guard.)
+    maxTokens: 20000,
   });
 
   return { result: data, promptVersion: TAILOR_PROMPT_VERSION_V2, usage };

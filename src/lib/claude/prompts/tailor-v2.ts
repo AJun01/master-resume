@@ -15,7 +15,10 @@ import { TAILOR_SYSTEM } from "./tailor-v1";
  * the master — the QA gate re-runs on the result and any fabrication/over-budget
  * is a hard blocker that discards this attempt.
  */
-export const TAILOR_PROMPT_VERSION_V2 = "tailor-v2";
+// v2.1: appended a trailing compactness reminder to the user prompt (rest
+// section only — the cached prefix is untouched) after sonnet-5 repeatedly
+// hit the output-token ceiling by echoing text for unchanged bullets.
+export const TAILOR_PROMPT_VERSION_V2 = "tailor-v2.1";
 export { TAILOR_SYSTEM };
 
 export interface TailorFeedback {
@@ -84,7 +87,15 @@ function buildTailorRest(args: BuildArgsV2): string {
     args.jdText,
   ];
 
-  if (!args.feedback) return base.join("\n");
+  // Trailing reminder (recency-weighted): sonnet-class models drift into
+  // echoing full text for unchanged bullets, blowing the output cap.
+  const compactness = [
+    "",
+    "## FINAL REMINDER — COMPACT OUTPUT",
+    "Emit ONLY the JSON object, no prose. For every keep/reorder/exclude bullet OMIT `text` (or use \"\"). Keep each change_reason under 15 words. A response that exceeds the output limit is discarded — compactness is a hard requirement.",
+  ];
+
+  if (!args.feedback) return [...base, ...compactness].join("\n");
 
   const fb = args.feedback;
   const revision = [
@@ -135,5 +146,5 @@ function buildTailorRest(args: BuildArgsV2): string {
     );
   }
 
-  return [...base, ...revision].join("\n");
+  return [...base, ...revision, ...compactness].join("\n");
 }

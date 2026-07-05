@@ -293,6 +293,7 @@ export async function runTailorPipeline(
     headroom: finalHeadroom,
     appliedKeywords,
     retailored,
+    master,
     fitGaps: fit?.evaluation.gaps ?? [],
   });
 

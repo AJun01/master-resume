@@ -1,4 +1,7 @@
 import type { CriticEvaluation } from "../ats/hiring-critic";
+import type { Master } from "../master/schema";
+import { allBullets } from "../master/validate";
+import { hasKeyword } from "../ats/score";
 import type { Headroom } from "./objective";
 
 /**
@@ -27,6 +30,31 @@ export interface BuildSuggestionsArgs {
   retailored: boolean;
   /** Fit critic's JD-emphasis gaps (this role wants X you don't strongly show). */
   fitGaps?: string[];
+  /** When provided, "tailorable" suggestions cite the exact backing bullets. */
+  master?: Master;
+}
+
+/** Find the master bullets (and skill items) that back a keyword. */
+function findBacking(
+  master: Master,
+  keyword: string,
+): string[] {
+  const hits: string[] = [];
+  for (const { bullet, ownerId } of allBullets(master)) {
+    if (hasKeyword(bullet.text.toLowerCase(), keyword)) {
+      const snippet =
+        bullet.text.length > 90 ? `${bullet.text.slice(0, 90)}…` : bullet.text;
+      hits.push(`[${ownerId} · ${bullet.id}] “${snippet}”`);
+    }
+  }
+  for (const [group, g] of Object.entries(master.skills)) {
+    for (const item of g.items) {
+      if (hasKeyword(item.toLowerCase(), keyword)) {
+        hits.push(`[skills · ${group}] “${item}”`);
+      }
+    }
+  }
+  return hits;
 }
 
 /**
@@ -50,11 +78,18 @@ export function buildSuggestions(args: BuildSuggestionsArgs): Suggestion[] {
 
   // 2) Recoverable but not surfaced — the master supports these; including them
   //    would help, but it wasn't done (re-tailor off, or no room in budget).
+  //    Cite the exact backing bullets so acting on this takes seconds, not a
+  //    hunt through the master.
   for (const kw of args.headroom.recoverableKeywords) {
     if (appliedSet.has(kw.toLowerCase())) continue;
+    const backing = args.master ? findBacking(args.master, kw).slice(0, 2) : [];
     out.push({
       kind: "tailorable",
-      text: `Your master already supports "${kw}", but it isn't surfaced in this version — consider including/aligning the bullet that backs it.`,
+      text: backing.length
+        ? `"${kw}" isn't surfaced in this version, but your master backs it — swap in or align: ${backing.join(
+            " / ",
+          )}`
+        : `Your master already supports "${kw}", but it isn't surfaced in this version — consider including/aligning the bullet that backs it.`,
     });
   }
 
