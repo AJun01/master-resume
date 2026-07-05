@@ -4,7 +4,7 @@ import {
   JD_ANALYZER_PROMPT_VERSION,
   JD_ANALYZER_SYSTEM,
   buildJdAnalyzerUser,
-} from "../claude/prompts/jd-analyzer-v1";
+} from "../claude/prompts/jd-analyzer-v2";
 
 export const jdAnalysisSchema = z.object({
   company: z.string().default(""),

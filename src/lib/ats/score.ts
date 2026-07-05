@@ -82,17 +82,34 @@ export interface CoverageResult {
  * Compute keyword coverage of the resume text against the JD analysis.
  * ATS score weights must-have coverage at 80%, nice-to-have at 20%.
  */
+/**
+ * The keywords that actually count toward coverage: deduped, with universal
+ * soft skills (debugging, problem solving, self-starter, …) dropped — they're
+ * not resume keyword gaps; counting them as "missing" would wrongly lower the
+ * score and surface absurd "you lack X" suggestions.
+ */
+export function countedKeywords(analysis: JdAnalysis): {
+  must: string[];
+  nice: string[];
+} {
+  return {
+    must: dedupe(analysis.must_have_keywords).filter((k) => !isSoftRequirement(k)),
+    nice: dedupe(analysis.nice_to_have_keywords).filter((k) => !isSoftRequirement(k)),
+  };
+}
+
+/** ATS score weights must-have coverage at 80%, nice-to-have at 20%. */
+export function atsScoreFrom(mustCov: number, niceCov: number): number {
+  return Math.round((mustCov * 0.8 + niceCov * 0.2) * 100);
+}
+
 export function scoreCoverage(
   resumeText: string,
   analysis: JdAnalysis,
 ): CoverageResult {
   const hay = resumeText.toLowerCase();
 
-  // Drop universal soft skills (debugging, problem solving, self-starter, …) —
-  // they're not resume keyword gaps; counting them as "missing" would wrongly
-  // lower the score and surface absurd "you lack X" suggestions.
-  const must = dedupe(analysis.must_have_keywords).filter((k) => !isSoftRequirement(k));
-  const nice = dedupe(analysis.nice_to_have_keywords).filter((k) => !isSoftRequirement(k));
+  const { must, nice } = countedKeywords(analysis);
 
   const missingMust = must.filter((k) => !hasKeyword(hay, k));
   const missingNice = nice.filter((k) => !hasKeyword(hay, k));
@@ -100,7 +117,7 @@ export function scoreCoverage(
   const mustCov = must.length ? (must.length - missingMust.length) / must.length : 1;
   const niceCov = nice.length ? (nice.length - missingNice.length) / nice.length : 1;
 
-  const atsScore = Math.round((mustCov * 0.8 + niceCov * 0.2) * 100);
+  const atsScore = atsScoreFrom(mustCov, niceCov);
 
   return {
     mustHave: round2(mustCov),

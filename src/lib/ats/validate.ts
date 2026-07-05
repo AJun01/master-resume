@@ -2,7 +2,7 @@ import type { Master } from "../master/schema";
 import type { ResolvedResume } from "../resume/resolve";
 import type { JdAnalysis } from "./jd-analyzer";
 import { renderResumeText } from "../resume/render";
-import { scoreCoverage } from "./score";
+import { judgeCoverage } from "./coverage-judge";
 import { formatLint } from "./format-lint";
 import { visualLint } from "../resume/visual-lint";
 import { factCheck } from "../quality/fact-check";
@@ -14,18 +14,37 @@ import { emptyFindings, pushFinding, type QaReport } from "../qa/types";
  * Pass 3 — QA Gate orchestrator. Runs every gate, aggregates findings, and
  * decides pass/fail. A single blocker fails the gate (and blocks PDF export).
  */
-export function runQaGate(args: {
+export async function runQaGate(args: {
   master: Master;
   resume: ResolvedResume;
   html: string;
   analysis: JdAnalysis;
-}): QaReport {
+}): Promise<QaReport> {
   const { master, resume, html, analysis } = args;
   const acc = emptyFindings();
 
   // Keyword coverage / ATS score (informational; low score warns, not blocks).
+  // Lexical match first; the residual is judged semantically by Claude with
+  // code-verified resume evidence (see coverage-judge.ts).
   const resumeText = renderResumeText(resume);
-  const coverage = scoreCoverage(resumeText, analysis);
+  const coverage = await judgeCoverage(resumeText, analysis);
+  if (coverage.judgeFailed) {
+    pushFinding(acc, {
+      check: "ats.judge-unavailable",
+      severity: "warning",
+      message:
+        "Semantic coverage judge unavailable (API error); score is lexical-only and may under-count.",
+    });
+  }
+  if (coverage.semanticMatches.length > 0) {
+    pushFinding(acc, {
+      check: "ats.semantic-match",
+      severity: "info",
+      message: `Credited without literal keyword: ${coverage.semanticMatches
+        .map((m) => `"${m.keyword}" ← “${m.evidence}”`)
+        .join("; ")}.`,
+    });
+  }
   if (coverage.mustHave < 0.7) {
     pushFinding(acc, {
       check: "ats.coverage-low",

@@ -93,11 +93,16 @@ export function hrLint(
     }
   }
 
-  // Keyword stuffing: any keyword appearing > maxRepeat times.
+  // Keyword stuffing: any keyword appearing > maxRepeat times. Count only
+  // whole-token occurrences — raw substring counting made 1-2 char keywords
+  // absurd ("C" matched every letter c in the resume).
   for (const k of analysis.must_have_keywords) {
-    const kl = k.toLowerCase();
+    const kl = k.trim().toLowerCase();
     if (!kl) continue;
-    const count = lower.split(kl).length - 1;
+    const esc = kl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // \b breaks next to "+"/"#" (c++, c#), so use explicit token-edge lookarounds.
+    const re = new RegExp(`(?<![a-z0-9+#])${esc}(?![a-z0-9+#])`, "g");
+    const count = (lower.match(re) ?? []).length;
     if (count > 2) {
       findings.push({
         check: "hr.keyword-stuffing",

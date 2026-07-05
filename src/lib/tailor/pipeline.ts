@@ -130,7 +130,7 @@ async function runAttempt(
   resume = enforceDensityBudget(resume, analysis, jdText);
   const html = await renderResumeHtml(resume);
   const txt = renderResumeText(resume);
-  const qa = runQaGate({ master, resume, html, analysis });
+  const qa = await runQaGate({ master, resume, html, analysis });
   return { tailor, tailorPromptVer, resume, html, txt, qa, usage };
 }
 
