@@ -5,7 +5,7 @@ import {
   APPLICATION_DRAFT_SYSTEM,
   buildDraftUser,
   type DraftArgs,
-} from "../claude/prompts/application-draft-v1";
+} from "../claude/prompts/application-draft-v7";
 
 export const draftSchema = z.object({ draft: z.string() });
 export type ApplicationDraft = z.infer<typeof draftSchema>;

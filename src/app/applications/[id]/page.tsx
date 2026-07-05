@@ -182,7 +182,7 @@ export default async function ApplicationDetail({
 
         {/* Right half: QA + strategy + diff + analysis + timeline + versions + emails */}
         <div className="space-y-6">
-          {qaReport && <QaPanel qa={qaReport} />}
+          {qaReport && <QaPanel qa={qaReport} rescoreApplicationId={app.id} />}
 
           {latest && showLearningProject && (
             <LearningProjectPanel applicationId={app.id} gaps={learningGaps} />

@@ -41,6 +41,17 @@ export function extractJson(text: string): string {
   return t.slice(start, end + 1).trim();
 }
 
+/**
+ * Abort signal for the CURRENT tailor run (single-user app: at most one run
+ * at a time, enforced by the /api/tailor lock). When the browser disconnects
+ * or the user cancels, every in-flight and subsequent Claude call in that run
+ * aborts instead of silently burning tokens in the background.
+ */
+let activeSignal: AbortSignal | null = null;
+export function setActiveAbortSignal(signal: AbortSignal | null): void {
+  activeSignal = signal;
+}
+
 interface CallOptions<S extends z.ZodTypeAny> {
   system: string;
   user: string;
@@ -49,6 +60,14 @@ interface CallOptions<S extends z.ZodTypeAny> {
   maxTokens?: number;
   /** temperature 0 for deterministic structured output. */
   temperature?: number;
+  /**
+   * Optional STABLE user-prompt prefix (e.g. the master resume JSON) sent as
+   * its own content block marked with cache_control. Identical prefixes hit
+   * Anthropic's prompt cache (~90% cheaper to read) across retries, re-tailor
+   * passes, and runs within the cache TTL. Keep everything variable (JD,
+   * feedback, retry error notes) in `user`, which stays after the prefix.
+   */
+  cachedUser?: string;
 }
 
 /**
@@ -77,16 +96,47 @@ export async function callStructured<S extends z.ZodTypeAny>(
     // NOTE: `temperature` is intentionally omitted. Newer Claude models
     // (e.g. claude-opus-4-8) deprecate it and reject the request if sent.
     // The `opts.temperature` field is kept for callers but not forwarded.
-    const resp = await claude.messages.create({
-      model,
-      max_tokens: maxTokens,
-      system: opts.system,
-      messages: [{ role: "user", content: userContent }],
-    });
+    if (activeSignal?.aborted) {
+      throw new Error("Run aborted by client — skipping remaining model calls.");
+    }
+    // System prompts are stable per call type → always cache-eligible (blocks
+    // under the model's minimum cacheable size are simply not cached).
+    const content: Anthropic.TextBlockParam[] = [];
+    if (opts.cachedUser) {
+      content.push({
+        type: "text",
+        text: opts.cachedUser,
+        cache_control: { type: "ephemeral" },
+      });
+    }
+    content.push({ type: "text", text: userContent });
 
+    const resp = await claude.messages.create(
+      {
+        model,
+        max_tokens: maxTokens,
+        system: [
+          {
+            type: "text",
+            text: opts.system,
+            cache_control: { type: "ephemeral" },
+          },
+        ],
+        messages: [{ role: "user", content }],
+      },
+      { signal: activeSignal ?? undefined },
+    );
+
+    // Fold cache traffic into the input figure at its billed rate so the
+    // cost estimate stays honest: cache writes bill at 1.25×, reads at 0.1×.
+    const u = resp.usage;
+    const effectiveInput =
+      (u?.input_tokens ?? 0) +
+      1.25 * (u?.cache_creation_input_tokens ?? 0) +
+      0.1 * (u?.cache_read_input_tokens ?? 0);
     usage = {
-      input: usage.input + (resp.usage?.input_tokens ?? 0),
-      output: usage.output + (resp.usage?.output_tokens ?? 0),
+      input: usage.input + Math.round(effectiveInput),
+      output: usage.output + (u?.output_tokens ?? 0),
     };
 
     const textPart = resp.content.find((c) => c.type === "text");

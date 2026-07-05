@@ -2,6 +2,7 @@ import { db } from "../db";
 import { applications, emailEvents, resumeVersions } from "../db/schema";
 import type { ApplicationStatus } from "../db/schema";
 import { desc, inArray } from "drizzle-orm";
+import { getGhostThresholdDays } from "./ghost-sweep";
 
 /** Lightweight, serializable per-app rows for the client-side Monitor Board. */
 export interface MonitorApp {
@@ -21,6 +22,8 @@ export interface MonitorApp {
 export interface MonitorData {
   apps: MonitorApp[];
   emailsToReview: number;
+  /** Days of silence after which the sweep auto-marks applied → ghosted. */
+  ghostThresholdDays: number;
 }
 
 export async function getMonitorData(): Promise<MonitorData> {
@@ -62,5 +65,6 @@ export async function getMonitorData(): Promise<MonitorData> {
       qaBlocked: qaBlockedAppIds.has(r.id) && r.status === "tailored",
     })),
     emailsToReview: reviewEmails.length,
+    ghostThresholdDays: await getGhostThresholdDays(),
   };
 }

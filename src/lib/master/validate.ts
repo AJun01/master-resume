@@ -1,9 +1,11 @@
 import { promises as fs } from "node:fs";
-import path from "node:path";
+import { profilePath } from "../profile/paths";
 import { masterSchema, type Master, type MasterBullet } from "./schema";
 
-/** Absolute path to the master.json content source of truth (repo root). */
-export const MASTER_PATH = path.join(process.cwd(), "master.json");
+/** Absolute path to the master.json content source of truth (profile dir). */
+export function masterPath(): string {
+  return profilePath("master.json");
+}
 
 let cached: { mtimeMs: number; data: Master } | null = null;
 
@@ -13,10 +15,10 @@ let cached: { mtimeMs: number; data: Master } | null = null;
  * calls in the same session avoid re-reading/parsing.
  */
 export async function loadMaster(): Promise<Master> {
-  const stat = await fs.stat(MASTER_PATH);
+  const stat = await fs.stat(masterPath());
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.data;
 
-  const raw = await fs.readFile(MASTER_PATH, "utf8");
+  const raw = await fs.readFile(masterPath(), "utf8");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

@@ -13,10 +13,12 @@
     "db:snapshot": "tsx scripts/snapshot.mts",
     "db:restore": "tsx scripts/restore.mts",
     "db:checkpoint": "tsx scripts/checkpoint.mts",
+    "profile:init": "tsx scripts/profile-init.mts",
+    "migrate:output": "tsx scripts/migrate-output.mts",
     "eval": "tsx eval/run.mts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.32.1",
+    "@anthropic-ai/sdk": "^0.110.0",
     "better-sqlite3": "^11.8.1",
     "drizzle-orm": "^0.38.4",
     "googleapis": "^144.0.0",

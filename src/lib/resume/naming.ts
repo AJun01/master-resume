@@ -21,6 +21,9 @@ function today(): string {
 
 /**
  * Build the output directory + canonical file names for a tailor run.
+ * Runs are grouped under month/day folders so the output tree stays
+ * chronologically browsable:
+ * output/resumes/{YYYY-MM}/{YYYY-MM-DD}/{date}_{company}_{role}/.
  * Files use underscores and embed company/role/date so a recruiter's
  * downloaded copy is searchable and unambiguous.
  */
@@ -38,6 +41,8 @@ export function buildResumePaths(opts: {
 
   const dir = path.join(
     OUTPUT_ROOT,
+    date.slice(0, 7), // YYYY-MM month bucket
+    date, // YYYY-MM-DD day bucket
     `${date}_${companySlug}_${roleSlug}${versionSuffix}`,
   );
   const baseName = `Resume_${nameSlug}_${companySlug}_${roleSlug}_${date}`;

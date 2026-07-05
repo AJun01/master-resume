@@ -39,8 +39,17 @@ export interface BuildArgsV2 {
   feedback?: TailorFeedback;
 }
 
-export function buildTailorUserV2(args: BuildArgsV2): string {
-  const base = [
+/**
+ * Split build for prompt caching: `prefix` contains only run-invariant content
+ * (rules + master JSON) and is sent as a cache_control block; `rest` carries
+ * everything JD-/attempt-specific. Concatenated they render the exact same
+ * prompt text as before the split — promptVersion is unchanged deliberately.
+ */
+export function buildTailorUserV2Parts(args: BuildArgsV2): {
+  prefix: string;
+  rest: string;
+} {
+  const prefix = [
     "## OUTPUT SIZE RULE (important)",
     "For bullets you keep/reorder/exclude, OMIT the `text` field (or set it to \"\") — the master text is restored automatically. ONLY include `text` for `reword` bullets. Still list every bullet with its `source_id` and `action`. This keeps the response complete and within limits.",
     "",
@@ -52,6 +61,17 @@ export function buildTailorUserV2(args: BuildArgsV2): string {
     args.masterJson,
     "```",
     "",
+  ].join("\n");
+  return { prefix, rest: buildTailorRest(args) };
+}
+
+export function buildTailorUserV2(args: BuildArgsV2): string {
+  const { prefix, rest } = buildTailorUserV2Parts(args);
+  return prefix + rest;
+}
+
+function buildTailorRest(args: BuildArgsV2): string {
+  const base = [
     "## JD Analysis (structured)",
     "```json",
     args.jdAnalysisJson,

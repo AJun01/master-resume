@@ -4,16 +4,17 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { applications } from "@/lib/db/schema";
 import { loadMaster } from "@/lib/master/validate";
+import { loadCharacterProfile } from "@/lib/profile/paths";
 import { generateApplicationDraft } from "@/lib/ats/application-draft";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const bodySchema = z.object({
-  kind: z.enum(["why_me", "why_them"]),
+  kind: z.enum(["why_me", "why_them", "referral"]),
 });
 
-/** On-demand: draft a "why me" / "why them" application answer for this app. */
+/** On-demand: draft a "why me" / "why them" / referral answer for this app. */
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -28,7 +29,10 @@ export async function POST(
   }
   const parsed = bodySchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json({ error: "kind must be why_me or why_them" }, { status: 400 });
+    return NextResponse.json(
+      { error: "kind must be why_me, why_them, or referral" },
+      { status: 400 },
+    );
   }
 
   const rows = await db
@@ -49,6 +53,8 @@ export async function POST(
       company: app.company,
       roleTitle: app.roleTitle,
       masterJson: JSON.stringify(master),
+      characterProfile:
+        parsed.data.kind === "referral" ? loadCharacterProfile() : null,
     });
     return NextResponse.json({ draft });
   } catch (e) {

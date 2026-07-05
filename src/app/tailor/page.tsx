@@ -86,6 +86,7 @@ export default function TailorPage() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let finished = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -103,12 +104,22 @@ export default function TailorPage() {
             setActiveStep(evt.index - 1);
             setLiveLabel(typeof evt.label === "string" ? evt.label : null);
           } else if (evt.type === "done") {
+            finished = true;
             setActiveStep(STEPS.length);
             setResult(evt as DoneResult);
           } else if (evt.type === "error") {
             throw new Error(evt.message || "Tailoring failed");
           }
         }
+      }
+
+      // Stream ended without done/error → connection was cut mid-run (e.g. a
+      // dev rebuild). The server aborts the run; surface it instead of
+      // freezing on the current step forever.
+      if (!finished) {
+        throw new Error(
+          "Progress stream was interrupted; the run was aborted server-side. Check the application list before retrying — a version may already have been saved.",
+        );
       }
     } catch (e) {
       if ((e as Error).name === "AbortError") return;

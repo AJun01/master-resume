@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-type Kind = "why_me" | "why_them";
+type Kind = "why_me" | "why_them" | "referral";
 
 const META: Record<Kind, { label: string; blurb: string }> = {
   why_me: {
@@ -12,6 +12,11 @@ const META: Record<Kind, { label: string; blurb: string }> = {
   why_them: {
     label: "Why them",
     blurb: "Why you want to work here — tied to this company's mission & role.",
+  },
+  referral: {
+    label: "Referral note",
+    blurb:
+      "Plain-spoken referral: 2-3 JD-relevant traits, each proven by a different project — your referrer pastes it and adds the relationship details.",
   },
 };
 

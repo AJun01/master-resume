@@ -16,8 +16,10 @@ When editing tailoring logic, preserve this conservatism — don't loosen the ga
 
 ## Source-of-truth files
 
-- `master.json` — **content SOT**: bullets, facts, metrics, keywords, bold terms. Text stays in sync with `resume.html`. Validated by Zod (`src/lib/master/schema.ts`) on every load; a malformed edit fails fast.
-- `resume.html` + `style.css` — **visual SOT**: DOM structure, layout, print rules. The renderer injects content into this exact structure.
+- `profile/master.json` — **content SOT**: bullets, facts, metrics, keywords, bold terms. Text stays in sync with `profile/resume.html`. Validated by Zod (`src/lib/master/schema.ts`) on every load; a malformed edit fails fast.
+- `profile/resume.html` + `profile/style.css` — **visual SOT**: DOM structure, layout, print rules. The renderer injects content into this exact structure.
+
+All personal content (the files above plus `profile/character.md`, used by referral drafts) lives in the **git-ignored `profile/` directory** (`src/lib/profile/paths.ts`, overridable via `PROFILE_DIR`) so app code stays mergeable across users. `profile.example/` holds committed templates; `npm run profile:init` scaffolds/migrates. Never hardcode personal data (names, resume text, character traits) in `src/`.
 
 ## Architecture: three-pass pipeline
 
@@ -78,7 +80,7 @@ npm run db:restore -- <file>   # restore JSON or binary backup (takes safety bac
 
 ## Data & durability (local-only)
 
-App data lives in `data/app.db` and persists across restarts. Generated resumes live in `output/resumes/{YYYY-MM-DD}_{Company}_{Role}/`. Both are **git-ignored** — they're local runtime state and must never be committed (`.gitignore` excludes all of `/data/` and `/output/`). Durability: WAL journal + `synchronous=FULL`, auto-checkpoint, graceful-shutdown checkpoint, and an auto-backup on boot.
+App data lives in `data/app.db` and persists across restarts. Generated resumes live in `output/resumes/{YYYY-MM}/{YYYY-MM-DD}/{YYYY-MM-DD}_{Company}_{Role}/` (grouped by month, then day). Both are **git-ignored** — they're local runtime state and must never be committed (`.gitignore` excludes all of `/data/` and `/output/`). Durability: WAL journal + `synchronous=FULL`, auto-checkpoint, graceful-shutdown checkpoint, and an auto-backup on boot.
 
 ## Setup notes
 

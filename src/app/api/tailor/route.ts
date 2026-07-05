@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { runTailorPipeline } from "@/lib/tailor/pipeline";
+import { setActiveAbortSignal } from "@/lib/claude/client";
+
+/** One tailor run at a time (globalThis survives dev HMR module reloads). */
+const g = globalThis as typeof globalThis & { __tailorRunning?: boolean };
 
 export const runtime = "nodejs";
 // Pipeline can make up to 5 model calls (analyze + tailor + critic + re-tailor
@@ -39,11 +43,30 @@ export async function POST(req: Request) {
     );
   }
 
+  if (g.__tailorRunning) {
+    return NextResponse.json(
+      {
+        error:
+          "A tailor run is already in progress — wait for it to finish (or restart the server if it's stuck).",
+      },
+      { status: 409 },
+    );
+  }
+  g.__tailorRunning = true;
+  // Browser disconnect / cancel aborts every remaining Claude call in the run
+  // instead of letting it finish (and bill) in the background.
+  setActiveAbortSignal(req.signal);
+
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (obj: unknown) =>
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      const send = (obj: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        } catch {
+          // client already disconnected; the abort signal stops the pipeline
+        }
+      };
 
       try {
         const result = await runTailorPipeline(parsed.data, (p) =>
@@ -76,7 +99,13 @@ export async function POST(req: Request) {
             : raw;
         send({ type: "error", message: friendly });
       } finally {
-        controller.close();
+        g.__tailorRunning = false;
+        setActiveAbortSignal(null);
+        try {
+          controller.close();
+        } catch {
+          // stream may already be closed if the client disconnected
+        }
       }
     },
   });

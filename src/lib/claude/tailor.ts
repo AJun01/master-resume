@@ -3,7 +3,7 @@ import { callStructured } from "./client";
 import {
   TAILOR_PROMPT_VERSION_V2,
   TAILOR_SYSTEM,
-  buildTailorUserV2,
+  buildTailorUserV2Parts,
   type TailorFeedback,
 } from "./prompts/tailor-v2";
 import type { Master } from "../master/schema";
@@ -97,15 +97,20 @@ export async function tailorResume(
   const priorityHints =
     master.tailor_fields?.role_priority_defaults?.[roleKey] ?? [];
 
+  // Prompt caching: the rules + master JSON prefix is identical across
+  // validation retries, re-tailor passes, and runs — it's the dominant input
+  // cost (master is ~18K tokens), so cache hits cut it by ~90%.
+  const { prefix, rest } = buildTailorUserV2Parts({
+    masterJson: JSON.stringify(master),
+    jdText: jd,
+    jdAnalysisJson: JSON.stringify(analysis),
+    priorityHints,
+    feedback,
+  });
   const { data, usage } = await callStructured({
     system: TAILOR_SYSTEM,
-    user: buildTailorUserV2({
-      masterJson: JSON.stringify(master),
-      jdText: jd,
-      jdAnalysisJson: JSON.stringify(analysis),
-      priorityHints,
-      feedback,
-    }),
+    cachedUser: prefix,
+    user: rest,
     schema: tailorResultSchema,
     temperature: 0,
     // Headroom for a large master. Output is dominated by the per-bullet list;

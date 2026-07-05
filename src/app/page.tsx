@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { getMonitorData } from "@/lib/applications/analytics";
+import { sweepGhosted } from "@/lib/applications/ghost-sweep";
 import { MonitorBoard } from "@/components/board/MonitorBoard";
 
 export const dynamic = "force-dynamic";
 
 export default async function Board() {
+  // Lazy ghost sweep: board load is this local app's "cron tick".
+  await sweepGhosted();
   const data = await getMonitorData();
 
   if (data.apps.length === 0) {

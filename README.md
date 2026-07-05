@@ -4,7 +4,7 @@ A full-stack platform that performs **conservative micro-tuning** of a resume ag
 
 ## Core principle: conservative micro-tuning
 
-The baseline resume ([`resume.html`](resume.html)) already earns interviews **without** any JD tailoring, so its wording, metrics, density, and layout are treated as **verified assets**. The system's job is to make minimal, surgical adjustments — never to rewrite a working resume into generic AI prose.
+The baseline resume (`profile/resume.html`) already earns interviews **without** any JD tailoring, so its wording, metrics, density, and layout are treated as **verified assets**. The system's job is to make minimal, surgical adjustments — never to rewrite a working resume into generic AI prose.
 
 - **Baseline is the default.** Every bullet defaults to its master text; changes require a JD-cited reason.
 - **Change budget.** At most ~30% of bullets may be reworded/excluded; exceeding this is a QA blocker.
@@ -16,8 +16,8 @@ The baseline resume ([`resume.html`](resume.html)) already earns interviews **wi
 
 | File | Role |
 |---|---|
-| [`master.json`](master.json) | Content SOT — bullets, facts, metrics, keywords, bold terms. Text stays in sync with `resume.html`. |
-| [`resume.html`](resume.html) + [`style.css`](style.css) | Visual SOT — DOM structure, layout, print rules. The renderer injects content into this exact structure. |
+| `profile/master.json` | Content SOT — bullets, facts, metrics, keywords, bold terms. Text stays in sync with `resume.html`. |
+| `profile/resume.html` + `profile/style.css` | Visual SOT — DOM structure, layout, print rules. The renderer injects content into this exact structure. |
 
 ## Architecture
 
@@ -74,6 +74,25 @@ The SQLite database (`data/app.db`) and generated resumes (`output/resumes/`) ar
 4. Add yourself as a test user on the OAuth consent screen.
 5. Put the client id/secret in `.env.local`, then click *Sync Gmail* on the board.
 
+
+## Personal content lives in `profile/` (git-ignored)
+
+Your `master.json`, `resume.html`, `style.css`, and optional `character.md`
+(referral character profile) live in a git-ignored `profile/` directory —
+app code stays mergeable across users. Run `npm run profile:init` to scaffold
+it (see `profile.example/README.md`).
+
+**Upgrading a pre-profile checkout** (personal files at the repo root):
+
+1. Back up YOUR files first: `cp master.json resume.html style.css ~/rt-backup/`
+2. Commit or stash your local changes, then merge/pull the new version.
+   For modify/delete conflicts on the three personal files, accept the deletion.
+3. `npm run profile:init` — then place your backed-up files in `profile/`
+   and write your own `profile/character.md`.
+4. `npm run migrate:output` — one-time move of `output/resumes/` to the
+   month/day layout + DB path rewrite (WAL-safe backup taken automatically).
+5. `npm run dev`. Your `data/` and `output/` are untouched throughout.
+
 ## Data persistence (local-only)
 
 All application data lives in a local **SQLite** database at `data/app.db` and **persists across restarts** — turning the server off does not lose anything. Generated resumes live in `output/resumes/`. Both are git-ignored (your data stays on your machine).
@@ -103,7 +122,7 @@ To move your data to another machine, copy the whole `data/` folder, or use a JS
 ## Output layout
 
 ```
-output/resumes/{YYYY-MM-DD}_{Company}_{Role}/
+output/resumes/{YYYY-MM}/{YYYY-MM-DD}/{YYYY-MM-DD}_{Company}_{Role}/
   Resume_AJ_Liu_{Company}_{Role}_{date}.html   # SSOT-conformant
   Resume_AJ_Liu_{Company}_{Role}_{date}.pdf    # generated on export
   Resume_AJ_Liu_{Company}_{Role}_{date}.txt    # ATS-debug plain text

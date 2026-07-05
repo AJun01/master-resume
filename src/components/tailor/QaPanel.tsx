@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { useRouter } from "next/navigation";
 import type { QaReport } from "@/lib/ui/types";
 
 function ScoreRing({ score }: { score: number }) {
@@ -13,11 +15,68 @@ function ScoreRing({ score }: { score: number }) {
   );
 }
 
-export function QaPanel({ qa }: { qa: QaReport }) {
+/**
+ * Re-runs ONLY the scoring stage (lexical + semantic keyword coverage)
+ * against the saved resume — no re-tailoring, no new version.
+ */
+function RescoreButton({ applicationId }: { applicationId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function rescore() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/applications/${applicationId}/rescore`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Rescore failed");
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Rescore failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-center">
+      <button
+        onClick={rescore}
+        disabled={busy}
+        title="Re-run scoring on the saved resume (no re-tailor)"
+        className="mt-2 flex items-center gap-1.5 rounded border border-line bg-canvas px-3 py-1 text-xs font-medium hover:border-accent hover:text-accent disabled:opacity-50"
+      >
+        <span className={busy ? "inline-block animate-spin" : ""}>↻</span>
+        {busy ? "Scoring…" : "Rescore"}
+      </button>
+      {error && (
+        <div className="mt-1 max-w-[140px] text-center text-[10px] text-danger">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function QaPanel({
+  qa,
+  rescoreApplicationId,
+}: {
+  qa: QaReport;
+  rescoreApplicationId?: string;
+}) {
   return (
     <div className="rounded-md border border-line bg-surface p-4">
       <div className="flex items-center gap-6">
-        <ScoreRing score={qa.atsScore} />
+        <div className="flex flex-col items-center">
+          <ScoreRing score={qa.atsScore} />
+          {rescoreApplicationId && (
+            <RescoreButton applicationId={rescoreApplicationId} />
+          )}
+        </div>
         <div className="flex-1 text-sm">
           <div className="flex justify-between">
             <span className="text-muted">Must-have coverage</span>

@@ -90,16 +90,30 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
     const intRate = applied ? interviews / applied : 0;
     const e2e = applied ? offers / applied : 0;
 
-    // Bottleneck: biggest drop-off among stages with enough volume.
-    let bnIdx = -1;
-    let bnMin = 2;
-    for (let i = 0; i < FUNNEL_ORDER.length - 1; i++) {
-      if (counts[i] >= 3) {
-        const cv = counts[i] ? counts[i + 1] / counts[i] : 1;
-        if (cv < bnMin) {
-          bnMin = cv;
-          bnIdx = i;
-        }
+    // Daily applied counts across FULL history (deliberately not tf-filtered:
+    // the chart shows the whole journey, first application → today).
+    const appliedIdx = FUNNEL_ORDER.indexOf("applied");
+    const dayKey = (t: number) => new Date(t).toISOString().slice(0, 10);
+    const appliedDates = data.apps
+      .map((a) =>
+        a.appliedAt ?? (furthestIndex(a.status) >= appliedIdx ? a.createdAt : null),
+      )
+      .filter((t): t is number => t != null);
+    const appliedSeries: { date: string; count: number }[] = [];
+    if (appliedDates.length) {
+      const countByDay = new Map<string, number>();
+      for (const t of appliedDates) {
+        const k = dayKey(t);
+        countByDay.set(k, (countByDay.get(k) ?? 0) + 1);
+      }
+      const end = dayKey(Date.now());
+      for (
+        let t = new Date(dayKey(Math.min(...appliedDates))).getTime();
+        dayKey(t) <= end;
+        t += DAY
+      ) {
+        const k = dayKey(t);
+        appliedSeries.push({ date: k, count: countByDay.get(k) ?? 0 });
       }
     }
 
@@ -139,9 +153,13 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
         ["tailored", "qa_passed", "ready_to_apply"].includes(a.status) &&
         daysAgo(a.createdAt) > 7,
     );
+    // Warn BEFORE the auto-sweep flips applied → ghosted at the threshold.
+    const ghostRiskDays = Math.max(7, data.ghostThresholdDays - 7);
     const ghostRisk = apps.filter(
       (a) =>
-        a.status === "applied" && a.appliedAt != null && daysAgo(a.appliedAt) > 21,
+        a.status === "applied" &&
+        a.appliedAt != null &&
+        daysAgo(a.appliedAt) > ghostRiskDays,
     );
     const needsTotal =
       qaBlocked.length + notApplied.length + ghostRisk.length + data.emailsToReview;
@@ -170,13 +188,12 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
     return {
       apps,
       total,
-      counts,
       applied,
       interviews,
       offers,
       intRate,
       e2e,
-      bnIdx,
+      appliedSeries,
       tV,
       bV,
       lift,
@@ -184,6 +201,7 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
       qaBlocked,
       notApplied,
       ghostRisk,
+      ghostRiskDays,
       needsTotal,
       spark,
       totalDelta,
@@ -199,9 +217,6 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
   const mono = "font-mono";
   const card = "rounded-[5px] border border-line bg-surface";
   const cardLabel = `${mono} text-[10px] uppercase tracking-[.09em] text-muted`;
-
-  const toggleGroup = (g: Group) =>
-    setStatusFilter((cur) => (cur === g ? "all" : g));
 
   return (
     <div className="mx-auto max-w-[1280px] px-5 pb-11 pt-[18px]">
@@ -296,13 +311,15 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
         </div>
 
         <div className={`${card} min-h-[82px] px-[13px] py-[11px]`}>
-          <div className={cardLabel}>Interview rate</div>
+          <div className={cardLabel}>Applied → screening</div>
           <div
             className={`${mono} mt-2 text-[25px] font-semibold ${convClass(view.intRate)}`}
           >
             {Math.round(view.intRate * 100)}%
           </div>
-          <div className="mt-[3px] text-[11px] text-muted">interviews / applied</div>
+          <div className="mt-[3px] text-[11px] text-muted">
+            {view.interviews} of {view.applied} applied heard back
+          </div>
         </div>
 
         <div className={`${card} min-h-[82px] px-[13px] py-[11px]`}>
@@ -347,69 +364,16 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
       {/* main grid */}
       <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[1fr_318px]">
         <div className="flex flex-col gap-3">
-          {/* funnel */}
+          {/* applications per day */}
           <section className={`${card} px-4 py-3.5`}>
             <div className="flex items-center justify-between gap-3">
-              <span className={cardLabel}>Conversion funnel</span>
+              <span className={cardLabel}>Applications per day</span>
               <span className={`${mono} text-[11px] text-muted`}>
-                {view.total} tailored → {view.offers} offers ·{" "}
-                {Math.round(view.e2e * 100)}% end-to-end
+                {view.appliedSeries.reduce((s, d) => s + d.count, 0)} applied since{" "}
+                {view.appliedSeries[0]?.date ?? "—"}
               </span>
             </div>
-            <div className="mt-2.5 flex flex-col">
-              {FUNNEL_ORDER.map((status, i) => {
-                const cnt = view.counts[i];
-                const hasConv = i < FUNNEL_ORDER.length - 1;
-                const cv = hasConv && cnt ? view.counts[i + 1] / cnt : 0;
-                return (
-                  <div key={status}>
-                    <button
-                      onClick={() => toggleGroup(groupOf(status))}
-                      className="-mx-1 flex w-[calc(100%+8px)] items-center gap-2.5 rounded px-1 py-[5px] text-left hover:bg-[#faf9f6]"
-                    >
-                      <span className={`${mono} w-[18px] flex-none text-[10px] text-[#a39e93]`}>
-                        {String(i + 1).padStart(2, "0")}
-                      </span>
-                      <span className="w-[104px] flex-none text-[12.5px] text-ink">
-                        {STATUS_META[status].label}
-                      </span>
-                      <div className="relative h-[22px] flex-1 overflow-hidden rounded-[3px] bg-[#f1efe9]">
-                        <div
-                          className="absolute bottom-0 left-0 top-0 rounded-[3px]"
-                          style={{
-                            width: view.total ? `${(cnt / view.total) * 100}%` : "0%",
-                            background: `rgba(44,85,48,${(1 - i * 0.058).toFixed(3)})`,
-                          }}
-                        />
-                      </div>
-                      <span className={`${mono} w-[34px] flex-none text-right text-[13px] font-semibold`}>
-                        {cnt}
-                      </span>
-                      <span className={`${mono} w-10 flex-none text-right text-[11px] text-[#9b9890]`}>
-                        {view.total ? Math.round((cnt / view.total) * 100) : 0}%
-                      </span>
-                    </button>
-                    {hasConv && (
-                      <div className="flex h-[17px] items-center gap-[9px] pl-[142px]">
-                        <span className={`${mono} text-[10px] ${convClass(cv)}`}>
-                          ↓ {Math.round(cv * 100)}%
-                        </span>
-                        <span className={`${mono} text-[10px] text-[#b3afa4]`}>
-                          −{cnt - (view.counts[i + 1] || 0)}
-                        </span>
-                        {i === view.bnIdx && (
-                          <span
-                            className={`${mono} rounded-[3px] border border-danger/40 px-1.5 py-px text-[9px] tracking-[.07em] text-danger`}
-                          >
-                            BOTTLENECK · biggest drop-off
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <DailyAppliedChart series={view.appliedSeries} />
           </section>
 
           {/* tailored vs baseline */}
@@ -514,7 +478,7 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
               }))}
             />
             <AttentionGroup
-              title="Ghost risk >21d"
+              title={`Ghost risk >${view.ghostRiskDays}d (auto-ghosts at ${data.ghostThresholdDays}d)`}
               tone="warn"
               items={view.ghostRisk.map((a) => ({
                 app: a,
@@ -609,6 +573,111 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
 }
 
 /* ------------------------------- sub-pieces ------------------------------- */
+
+/**
+ * Zero-dependency SVG line chart: applications submitted per day, first
+ * application → today. Labels live in HTML; the SVG stretches (its own
+ * aspect ratio is not preserved) so strokes use non-scaling widths.
+ */
+function DailyAppliedChart({
+  series,
+}: {
+  series: { date: string; count: number }[];
+}) {
+  if (series.length === 0) {
+    return (
+      <div className="mt-3 text-[11px] text-muted">
+        Nothing applied yet — the chart starts with your first submitted application.
+      </div>
+    );
+  }
+
+  const W = 640;
+  const H = 150;
+  const PT = 10;
+  const PB = 6;
+  const max = Math.max(...series.map((s) => s.count), 1);
+  const n = series.length;
+  const x = (i: number) => (n === 1 ? W / 2 : (i / (n - 1)) * W);
+  const y = (c: number) => PT + (1 - c / max) * (H - PT - PB);
+
+  const line = series
+    .map((s, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(s.count).toFixed(1)}`)
+    .join(" ");
+  const area = `${line} L${W},${H - PB} L0,${H - PB} Z`;
+
+  // A few integer gridlines (all of them when max is small).
+  const step = max <= 6 ? 1 : Math.ceil(max / 4);
+  const ticks: number[] = [];
+  for (let v = step; v <= max; v += step) ticks.push(v);
+
+  const mid = series[Math.floor((n - 1) / 2)];
+
+  return (
+    <div className="mt-3">
+      <div className="relative">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          className="h-40 w-full"
+          role="img"
+          aria-label="Applications submitted per day"
+        >
+          {ticks.map((v) => (
+            <line
+              key={v}
+              x1={0}
+              x2={W}
+              y1={y(v)}
+              y2={y(v)}
+              stroke="#f0eee9"
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+          <line
+            x1={0}
+            x2={W}
+            y1={H - PB}
+            y2={H - PB}
+            stroke="#d4d0c8"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path d={area} fill="rgba(44,85,48,.08)" stroke="none" />
+          <path
+            d={line}
+            fill="none"
+            stroke="#2c5530"
+            strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+            strokeLinejoin="round"
+          />
+          {series.map(
+            (s, i) =>
+              s.count > 0 && (
+                <circle
+                  key={s.date}
+                  cx={x(i)}
+                  cy={y(s.count)}
+                  r={3}
+                  fill="#2c5530"
+                >
+                  <title>{`${s.date} · ${s.count} applied`}</title>
+                </circle>
+              ),
+          )}
+        </svg>
+        <span className="absolute left-0 top-0 font-mono text-[10px] text-[#9b9890]">
+          max {max}/day
+        </span>
+      </div>
+      <div className="mt-1 flex justify-between font-mono text-[10px] text-[#9b9890]">
+        <span>{series[0].date}</span>
+        {n > 2 && <span>{mid.date}</span>}
+        <span>today</span>
+      </div>
+    </div>
+  );
+}
 
 const TONE = {
   danger: { dot: "bg-danger", text: "text-danger", border: "border-danger" },
