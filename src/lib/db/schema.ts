@@ -19,10 +19,26 @@ export type { ApplicationStatus } from "../applications/status-meta";
 
 const now = sql`(strftime('%s','now') * 1000)`;
 
+/**
+ * Multi-tenant groundwork (roadmap P1). Until auth ships (P2), every row
+ * belongs to the bootstrap local user — see src/lib/auth/current-user.ts.
+ * user_id columns are nullable for migration compatibility; ensureSchema
+ * backfills them to the local user on boot.
+ */
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  email: text("email").unique(),
+  name: text("name"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .default(now),
+});
+
 export const applications = sqliteTable(
   "applications",
   {
     id: text("id").primaryKey(),
+    userId: text("user_id"),
     company: text("company").notNull(),
     companyNormalized: text("company_normalized").notNull(),
     roleTitle: text("role_title").notNull(),
@@ -146,6 +162,7 @@ export const emailEvents = sqliteTable(
   "email_events",
   {
     id: text("id").primaryKey(),
+    userId: text("user_id"),
     gmailMessageId: text("gmail_message_id").notNull().unique(),
     gmailThreadId: text("gmail_thread_id"),
     subject: text("subject"),

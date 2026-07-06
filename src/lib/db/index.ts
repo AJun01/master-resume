@@ -118,6 +118,13 @@ export { schema };
  */
 function ensureSchema(conn: Database.Database) {
   conn.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      email TEXT UNIQUE,
+      name TEXT,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000)
+    );
+
     CREATE TABLE IF NOT EXISTS applications (
       id TEXT PRIMARY KEY,
       company TEXT NOT NULL,
@@ -222,6 +229,17 @@ function ensureSchema(conn: Database.Database) {
   addColumnIfMissing(conn, "resume_versions", "objective", "REAL");
   addColumnIfMissing(conn, "resume_versions", "suggestions", "TEXT");
   addColumnIfMissing(conn, "resume_versions", "attempts", "INTEGER");
+
+  // Multi-tenant groundwork (roadmap P1): top-level tables gain an owner.
+  // Nullable for migration compatibility; existing rows are backfilled to the
+  // bootstrap local user so scoping can be enforced uniformly later.
+  addColumnIfMissing(conn, "applications", "user_id", "TEXT");
+  addColumnIfMissing(conn, "email_events", "user_id", "TEXT");
+  conn.exec(`
+    INSERT OR IGNORE INTO users (id, name) VALUES ('user_local', 'Local User');
+    UPDATE applications SET user_id = 'user_local' WHERE user_id IS NULL;
+    UPDATE email_events SET user_id = 'user_local' WHERE user_id IS NULL;
+  `);
 }
 
 /** Add a column to a table only if it doesn't already exist (idempotent). */

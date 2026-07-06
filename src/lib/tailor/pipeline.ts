@@ -35,6 +35,7 @@ import {
 } from "./objective";
 import { buildSuggestions, type Suggestion } from "./suggestions";
 import { RESUME_BASELINE } from "../resume/baseline";
+import { currentUserId } from "../auth/current-user";
 
 export interface TailorPipelineInput {
   jdText: string;
@@ -343,6 +344,7 @@ export async function runTailorPipeline(
     applicationId = newId("app");
     await db.insert(applications).values({
       id: applicationId,
+      userId: await currentUserId(),
       company,
       companyNormalized: companyNorm,
       roleTitle,

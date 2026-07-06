@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
+import { currentUserId } from "../auth/current-user";
 import { applications, emailEvents } from "../db/schema";
 import type { ApplicationStatus } from "../db/schema";
 import { TERMINAL_STATUSES } from "../db/schema";
@@ -143,6 +144,7 @@ export async function runGmailSync(): Promise<SyncResult> {
       // Record as ignored so we don't re-parse it.
       await db.insert(emailEvents).values({
         id: newId("ee"),
+        userId: await currentUserId(),
         gmailMessageId,
         gmailThreadId: full.data.threadId,
         subject,
@@ -188,6 +190,7 @@ export async function runGmailSync(): Promise<SyncResult> {
 
     await db.insert(emailEvents).values({
       id: newId("ee"),
+        userId: await currentUserId(),
       gmailMessageId,
       gmailThreadId: full.data.threadId,
       subject,
