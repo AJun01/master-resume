@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   FUNNEL_ORDER,
@@ -179,6 +179,15 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
 
     const totalDelta = apps.filter((a) => daysAgo(a.createdAt) <= 7).length;
 
+    // Journey stats for the resolve card (full history, not tf-filtered).
+    const firstTs = data.apps.length
+      ? Math.min(...data.apps.map((a) => a.createdAt))
+      : null;
+    const searchDay = firstTs != null ? daysAgo(firstTs) + 1 : null;
+    const allApplied = data.apps.filter(
+      (a) => furthestIndex(a.status) >= appliedIdx,
+    ).length;
+
     // Recent table.
     const grpCount = (g: Group) => apps.filter((a) => groupOf(a.status) === g).length;
     let rec = apps.slice().sort((a, b) => b.updatedAt - a.updatedAt);
@@ -205,6 +214,8 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
       needsTotal,
       spark,
       totalDelta,
+      searchDay,
+      allApplied,
       grpCount,
       recent: rec.slice(0, 10),
       recentTotal: rec.length,
@@ -362,7 +373,9 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
       </div>
 
       {/* main grid */}
-      <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[1fr_318px]">
+      {/* columns stretch to equal height so the resolve card can fill the
+          right column down to the left column's bottom edge */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_318px]">
         <div className="flex flex-col gap-3">
           {/* applications per day */}
           <section className={`${card} px-4 py-3.5`}>
@@ -457,6 +470,8 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
           </section>
         </div>
 
+        {/* right column */}
+        <div className="flex flex-col gap-3">
         {/* needs attention */}
         <section className={`${card} px-4 py-3.5`}>
           <div className="flex items-center justify-between gap-3">
@@ -500,6 +515,12 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
             )}
           </div>
         </section>
+
+        <ResolveCard
+          searchDay={view.searchDay}
+          totalApplied={view.allApplied}
+        />
+        </div>
       </div>
 
       {/* recent applications */}
@@ -575,15 +596,112 @@ export function MonitorBoard({ data }: { data: MonitorData }) {
 /* ------------------------------- sub-pieces ------------------------------- */
 
 /**
+ * The resolve card. A curated quote on persistence/patience, rotated
+ * deterministically by DATE (same quote all day — a daily mantra, not a slot
+ * machine), with a hover-revealed shuffle for restless days. The footer pins
+ * the abstraction to the user's real journey: day N of the search, M sent.
+ */
+const RESOLVE_QUOTES: { text: string; by: string }[] = [
+  { text: "It does not matter how slowly you go as long as you do not stop.", by: "Confucius" },
+  { text: "Ever tried. Ever failed. No matter. Try again. Fail again. Fail better.", by: "Samuel Beckett" },
+  { text: "Nothing in this world can take the place of persistence.", by: "Calvin Coolidge" },
+  { text: "Patience is bitter, but its fruit is sweet.", by: "Jean-Jacques Rousseau" },
+  { text: "Fall seven times, stand up eight.", by: "Japanese proverb" },
+  { text: "The best way out is always through.", by: "Robert Frost" },
+  { text: "Rivers know this: there is no hurry. We shall get there some day.", by: "A. A. Milne" },
+  { text: "It always seems impossible until it's done.", by: "Nelson Mandela" },
+  { text: "Energy and persistence conquer all things.", by: "Benjamin Franklin" },
+  { text: "Perseverance is not a long race; it is many short races one after the other.", by: "Walter Elliot" },
+  { text: "The two most powerful warriors are patience and time.", by: "Leo Tolstoy" },
+  { text: "Great works are performed not by strength but by perseverance.", by: "Samuel Johnson" },
+  { text: "A river cuts through rock not because of its power, but because of its persistence.", by: "James N. Watkins" },
+  { text: "Success is the sum of small efforts, repeated day in and day out.", by: "Robert Collier" },
+];
+
+function ResolveCard({
+  searchDay,
+  totalApplied,
+}: {
+  searchDay: number | null;
+  totalApplied: number;
+}) {
+  // Seeded by calendar day: today's quote is today's quote.
+  const dailyIdx = Math.floor(Date.now() / 86_400_000) % RESOLVE_QUOTES.length;
+  const [idx, setIdx] = useState(dailyIdx);
+  const q = RESOLVE_QUOTES[idx];
+
+  const shuffle = () =>
+    setIdx((cur) => {
+      let next = Math.floor(Math.random() * (RESOLVE_QUOTES.length - 1));
+      if (next >= cur) next += 1; // always a different quote
+      return next;
+    });
+
+  return (
+    <section className="group relative flex flex-1 flex-col overflow-hidden rounded-[5px] border border-line bg-surface px-4 py-3.5">
+      {/* oversized ornament anchors the card without adding ink */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute left-1.5 top-1.5 select-none font-serif text-[64px] leading-[0.75] text-accent/10"
+      >
+        &ldquo;
+      </span>
+
+      <div className="relative flex items-center justify-between gap-3">
+        <span className="font-mono text-[10px] uppercase tracking-[.09em] text-muted">
+          Stay the course
+        </span>
+        <button
+          onClick={shuffle}
+          title="Another one"
+          aria-label="Show another quote"
+          className="rounded px-1 font-mono text-[11px] leading-none text-muted opacity-0 transition-opacity hover:text-accent focus:opacity-100 group-hover:opacity-100"
+        >
+          ↻
+        </button>
+      </div>
+
+      {/* quote fills the card and centers vertically; footer pins to bottom */}
+      <blockquote
+        key={idx}
+        className="relative flex flex-1 animate-fadeup flex-col justify-center py-3"
+      >
+        <p className="font-serif text-[15px] italic leading-relaxed text-ink">
+          {q.text}
+        </p>
+        <footer className="mt-2 font-mono text-[10px] uppercase tracking-[.09em] text-muted">
+          — {q.by}
+        </footer>
+      </blockquote>
+
+      {searchDay != null && (
+        <div className="flex items-center gap-2 border-t border-[#f0eee9] pt-2.5 font-mono text-[10px] tracking-[.06em] text-[#9b9890]">
+          <span className="h-[5px] w-[5px] rounded-full bg-accent/60" />
+          DAY {searchDay} OF THE SEARCH · {totalApplied} SENT
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
  * Zero-dependency SVG line chart: applications submitted per day, first
  * application → today. Labels live in HTML; the SVG stretches (its own
  * aspect ratio is not preserved) so strokes use non-scaling widths.
+ * Hovering snaps a crosshair + tooltip to the nearest day.
  */
 function DailyAppliedChart({
   series,
 }: {
   series: { date: string; count: number }[];
 }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<{
+    idx: number;
+    px: number;
+    py: number;
+  } | null>(null);
+
   if (series.length === 0) {
     return (
       <div className="mt-3 text-[11px] text-muted">
@@ -601,6 +719,22 @@ function DailyAppliedChart({
   const x = (i: number) => (n === 1 ? W / 2 : (i / (n - 1)) * W);
   const y = (c: number) => PT + (1 - c / max) * (H - PT - PB);
 
+  function onMove(e: React.MouseEvent) {
+    const rect = wrapRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return;
+    const relX = e.clientX - rect.left;
+    const idx = Math.max(
+      0,
+      Math.min(n - 1, Math.round((relX / rect.width) * (n - 1))),
+    );
+    setHover({
+      idx,
+      // snap the crosshair/tooltip to the data point, not the raw cursor
+      px: (x(idx) / W) * rect.width,
+      py: (y(series[idx].count) / H) * rect.height,
+    });
+  }
+
   const line = series
     .map((s, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(s.count).toFixed(1)}`)
     .join(" ");
@@ -615,7 +749,12 @@ function DailyAppliedChart({
 
   return (
     <div className="mt-3">
-      <div className="relative">
+      <div
+        ref={wrapRef}
+        className="relative cursor-crosshair"
+        onMouseMove={onMove}
+        onMouseLeave={() => setHover(null)}
+      >
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
@@ -654,18 +793,47 @@ function DailyAppliedChart({
           {series.map(
             (s, i) =>
               s.count > 0 && (
-                <circle
-                  key={s.date}
-                  cx={x(i)}
-                  cy={y(s.count)}
-                  r={3}
-                  fill="#2c5530"
-                >
-                  <title>{`${s.date} · ${s.count} applied`}</title>
-                </circle>
+                <circle key={s.date} cx={x(i)} cy={y(s.count)} r={3} fill="#2c5530" />
               ),
           )}
+          {hover && (
+            <>
+              <line
+                x1={x(hover.idx)}
+                x2={x(hover.idx)}
+                y1={PT - 4}
+                y2={H - PB}
+                stroke="#9b9890"
+                strokeDasharray="3 3"
+                vectorEffect="non-scaling-stroke"
+              />
+              <circle
+                cx={x(hover.idx)}
+                cy={y(series[hover.idx].count)}
+                r={4.5}
+                fill="#2c5530"
+                stroke="#ffffff"
+                strokeWidth={1.5}
+                vectorEffect="non-scaling-stroke"
+              />
+            </>
+          )}
         </svg>
+        {hover && (
+          <div
+            className="pointer-events-none absolute z-10 whitespace-nowrap rounded border border-line bg-surface px-2 py-1 font-mono text-[10px] shadow-sm"
+            style={{
+              left: `min(max(${hover.px}px - 50px, 0px), calc(100% - 110px))`,
+              top: Math.max(hover.py - 34, 0),
+            }}
+          >
+            {series[hover.idx].date} ·{" "}
+            <span className="font-semibold text-accent">
+              {series[hover.idx].count}
+            </span>{" "}
+            applied
+          </div>
+        )}
         <span className="absolute left-0 top-0 font-mono text-[10px] text-[#9b9890]">
           max {max}/day
         </span>

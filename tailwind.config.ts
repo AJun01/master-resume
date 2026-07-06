@@ -24,9 +24,14 @@ const config: Config = {
           "0%, 100%": { opacity: "1" },
           "50%": { opacity: ".25" },
         },
+        fadeup: {
+          from: { opacity: "0", transform: "translateY(3px)" },
+          to: { opacity: "1", transform: "translateY(0)" },
+        },
       },
       animation: {
         mblink: "mblink 2.4s ease-in-out infinite",
+        fadeup: "fadeup .3s ease-out",
       },
     },
   },
