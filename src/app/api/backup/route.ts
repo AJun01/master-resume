@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 
 /** Download a JSON snapshot of all data (git-friendly, portable). */
 export async function GET() {
-  const snapshot = exportSnapshot();
+  const snapshot = await exportSnapshot();
   return new NextResponse(JSON.stringify(snapshot, null, 2), {
     headers: {
       "Content-Type": "application/json",

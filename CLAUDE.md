@@ -42,7 +42,7 @@ QA findings use `src/lib/qa/types.ts` — severities `blocker | warning | info`.
 ## Tech stack
 
 - **Next.js 15** App Router (`src/app/`) — pages + API routes. TypeScript + Tailwind.
-- **SQLite** via **Drizzle ORM** (`src/lib/db/`). Schema in `src/lib/db/schema.ts`; tables auto-create on boot (or `npm run db:push`).
+- **Postgres (Neon)** via **Drizzle ORM** (`src/lib/db/`, node-postgres). Schema in `src/lib/db/schema.ts`; tables auto-create on boot behind a readiness latch (or `npm run db:push`). `DATABASE_URL` must be a postgres:// string. Legacy sqlite data migrates via `npm run db:migrate-data`.
 - **@anthropic-ai/sdk** — **server-side only**; the API key must never reach the browser. Client wrapper: `src/lib/claude/client.ts`. Default model from `ANTHROPIC_MODEL` env, falls back to `claude-sonnet-4-20250514`. `temperature` is intentionally omitted (newer models reject it).
 - **googleapis** — Gmail OAuth + read-only polling (`src/lib/gmail/`).
 - **puppeteer** — text-based PDF generation from SSOT HTML.
@@ -80,7 +80,7 @@ npm run db:restore -- <file>   # restore JSON or binary backup (takes safety bac
 
 ## Data & durability (local-only)
 
-App data lives in `data/app.db` and persists across restarts. Generated resumes live in `output/resumes/{YYYY-MM}/{YYYY-MM-DD}/{YYYY-MM-DD}_{Company}_{Role}/` (grouped by month, then day). Both are **git-ignored** — they're local runtime state and must never be committed (`.gitignore` excludes all of `/data/` and `/output/`). Durability: WAL journal + `synchronous=FULL`, auto-checkpoint, graceful-shutdown checkpoint, and an auto-backup on boot.
+App data lives in Postgres (Neon, `DATABASE_URL`). The legacy `data/app.db` sqlite file is kept only as a migration source/rollback. Generated resumes live in `output/resumes/{YYYY-MM}/{YYYY-MM-DD}/{YYYY-MM-DD}_{Company}_{Role}/` (grouped by month, then day). Both are **git-ignored** — they're local runtime state and must never be committed (`.gitignore` excludes all of `/data/` and `/output/`). Durability: Neon PITR owns physical durability; `npm run db:snapshot` writes portable JSON exports (restore via `npm run db:restore -- <snapshot.json>`).
 
 ## Setup notes
 
