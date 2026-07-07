@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { applications } from "@/lib/db/schema";
+import { currentUserId } from "@/lib/auth/current-user";
 import { StatusBadge } from "@/components/StatusBadge";
 import { DeleteApplicationButton } from "@/components/applications/DeleteApplicationButton";
 import { fmtDate, scoreColor } from "@/lib/ui/format";
@@ -9,9 +10,11 @@ import { fmtDate, scoreColor } from "@/lib/ui/format";
 export const dynamic = "force-dynamic";
 
 export default async function ApplicationsPage() {
+  const uid = await currentUserId();
   const rows = await db
     .select()
     .from(applications)
+    .where(eq(applications.userId, uid))
     .orderBy(desc(applications.updatedAt));
 
   return (

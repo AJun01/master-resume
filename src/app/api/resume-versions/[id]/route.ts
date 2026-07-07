@@ -1,9 +1,7 @@
 import { promises as fs } from "node:fs";
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { resumeVersions } from "@/lib/db/schema";
+import { ownedResumeVersion } from "@/lib/db/scoped";
 import { saveResumeHtml } from "@/lib/resume/save-version";
 
 export const runtime = "nodejs";
@@ -17,15 +15,11 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const rows = await db
-    .select()
-    .from(resumeVersions)
-    .where(eq(resumeVersions.id, id))
-    .limit(1);
-  if (!rows.length) {
+  const owned = await ownedResumeVersion(id);
+  if (!owned) {
     return NextResponse.json({ error: "Resume version not found" }, { status: 404 });
   }
-  const rv = rows[0];
+  const rv = owned.version;
   try {
     const html = await fs.readFile(rv.htmlPath, "utf8");
     return NextResponse.json({
@@ -62,6 +56,12 @@ export async function PATCH(
       { error: parsed.error.issues.map((i) => i.message).join("; ") },
       { status: 400 },
     );
+  }
+
+  // Ownership check before the save touches disk/DB.
+  const owned = await ownedResumeVersion(id);
+  if (!owned) {
+    return NextResponse.json({ error: "Resume version not found" }, { status: 404 });
   }
 
   try {

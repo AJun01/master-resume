@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { resumeVersions } from "@/lib/db/schema";
+import { ownedResumeVersion } from "@/lib/db/scoped";
 import { htmlToPdf } from "@/lib/resume/pdf";
 
 export const runtime = "nodejs";
@@ -40,18 +41,14 @@ export async function POST(req: Request) {
 
   const { resumeVersionId, html, force } = parsed.data;
 
-  const rows = await db
-    .select()
-    .from(resumeVersions)
-    .where(eq(resumeVersions.id, resumeVersionId))
-    .limit(1);
-  if (!rows.length) {
+  const owned = await ownedResumeVersion(resumeVersionId);
+  if (!owned) {
     return NextResponse.json(
       { error: "Resume version not found" },
       { status: 404 },
     );
   }
-  const rv = rows[0];
+  const rv = owned.version;
 
   if (!rv.qaPassed && !force) {
     return NextResponse.json(

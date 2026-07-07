@@ -304,6 +304,7 @@ export async function runTailorPipeline(
   report("save");
   const companyNorm = normalize(company);
   const roleNorm = normalize(roleTitle);
+  const uid = await currentUserId();
 
   const existing = await db
     .select()
@@ -312,6 +313,7 @@ export async function runTailorPipeline(
       and(
         eq(applications.companyNormalized, companyNorm),
         eq(applications.roleNormalized, roleNorm),
+        eq(applications.userId, uid),
       ),
     )
     .limit(1);
@@ -344,7 +346,7 @@ export async function runTailorPipeline(
     applicationId = newId("app");
     await db.insert(applications).values({
       id: applicationId,
-      userId: await currentUserId(),
+      userId: uid,
       company,
       companyNormalized: companyNorm,
       roleTitle,

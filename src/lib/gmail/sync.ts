@@ -99,15 +99,18 @@ export async function runGmailSync(): Promise<SyncResult> {
   if (!messages.length) return result;
 
   // Skip messages we've already processed.
+  const uid = await currentUserId();
   const ids = messages.map((m) => m.id!).filter(Boolean);
   const seen = await db
     .select({ gid: emailEvents.gmailMessageId })
     .from(emailEvents)
-    .where(inArray(emailEvents.gmailMessageId, ids));
+    .where(
+      and(inArray(emailEvents.gmailMessageId, ids), eq(emailEvents.userId, uid)),
+    );
   const seenSet = new Set(seen.map((s) => s.gid));
 
   const activeApps = (
-    await db.select().from(applications)
+    await db.select().from(applications).where(eq(applications.userId, uid))
   ).filter((a) => !TERMINAL_STATUSES.includes(a.status as ApplicationStatus));
 
   for (const msg of messages) {

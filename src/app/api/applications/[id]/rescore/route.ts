@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { applications, jdAnalyses, resumeVersions } from "@/lib/db/schema";
+import { ownedApplication } from "@/lib/db/scoped";
 import { jdAnalysisSchema, type JdAnalysis } from "@/lib/ats/jd-analyzer";
 import { judgeCoverage } from "@/lib/ats/coverage-judge";
 import { htmlToPlainText } from "@/lib/resume/html-text";
@@ -23,15 +24,10 @@ export async function POST(
 ) {
   const { id } = await params;
 
-  const appRows = await db
-    .select()
-    .from(applications)
-    .where(eq(applications.id, id))
-    .limit(1);
-  if (!appRows.length) {
+  const app = await ownedApplication(id);
+  if (!app) {
     return NextResponse.json({ error: "Application not found" }, { status: 404 });
   }
-  const app = appRows[0];
 
   const [version] = await db
     .select()

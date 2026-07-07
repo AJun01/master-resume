@@ -4,12 +4,12 @@ import { notFound } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
-  applications,
   jdAnalyses,
   resumeVersions,
   statusEvents,
   emailEvents,
 } from "@/lib/db/schema";
+import { ownedApplication } from "@/lib/db/scoped";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatusControl } from "@/components/applications/StatusControl";
 import { ApplicationWorkspace } from "@/components/applications/ApplicationWorkspace";
@@ -40,13 +40,8 @@ export default async function ApplicationDetail({
 }) {
   const { id } = await params;
 
-  const appRows = await db
-    .select()
-    .from(applications)
-    .where(eq(applications.id, id))
-    .limit(1);
-  if (!appRows.length) notFound();
-  const app = appRows[0];
+  const app = await ownedApplication(id);
+  if (!app) notFound();
 
   const [versions, analyses, events, emails] = await Promise.all([
     db

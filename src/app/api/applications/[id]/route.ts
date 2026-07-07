@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import {
@@ -9,6 +9,8 @@ import {
   statusEvents,
   emailEvents,
 } from "@/lib/db/schema";
+import { ownedApplication } from "@/lib/db/scoped";
+import { currentUserId } from "@/lib/auth/current-user";
 
 export const runtime = "nodejs";
 
@@ -25,12 +27,8 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const app = await db
-    .select()
-    .from(applications)
-    .where(eq(applications.id, id))
-    .limit(1);
-  if (!app.length) {
+  const app = await ownedApplication(id);
+  if (!app) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
@@ -58,7 +56,7 @@ export async function GET(
   ]);
 
   return NextResponse.json({
-    application: app[0],
+    application: app,
     versions,
     analyses,
     statusEvents: events,
@@ -79,10 +77,11 @@ export async function PATCH(
       { status: 400 },
     );
   }
+  const uid = await currentUserId();
   await db
     .update(applications)
     .set({ ...parsed.data, updatedAt: new Date() })
-    .where(eq(applications.id, id));
+    .where(and(eq(applications.id, id), eq(applications.userId, uid)));
   return NextResponse.json({ ok: true });
 }
 
@@ -91,6 +90,9 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  await db.delete(applications).where(eq(applications.id, id));
+  const uid = await currentUserId();
+  await db
+    .delete(applications)
+    .where(and(eq(applications.id, id), eq(applications.userId, uid)));
   return NextResponse.json({ ok: true });
 }

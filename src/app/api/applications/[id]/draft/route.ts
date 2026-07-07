@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { applications } from "@/lib/db/schema";
+import { ownedApplication } from "@/lib/db/scoped";
 import { loadMaster } from "@/lib/master/validate";
 import { currentUserId } from "@/lib/auth/current-user";
 import { getProfileContent } from "@/lib/profile/store";
@@ -36,15 +34,10 @@ export async function POST(
     );
   }
 
-  const rows = await db
-    .select()
-    .from(applications)
-    .where(eq(applications.id, id))
-    .limit(1);
-  if (!rows.length) {
+  const app = await ownedApplication(id);
+  if (!app) {
     return NextResponse.json({ error: "Application not found" }, { status: 404 });
   }
-  const app = rows[0];
 
   try {
     const master = await loadMaster();

@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { emailEvents, APPLICATION_STATUSES } from "@/lib/db/schema";
+import { currentUserId } from "@/lib/auth/current-user";
+import { ownedApplication } from "@/lib/db/scoped";
 import { transitionStatus } from "@/lib/applications/status";
 
 export const runtime = "nodejs";
@@ -28,10 +30,11 @@ export async function PATCH(
     );
   }
 
+  const uid = await currentUserId();
   const rows = await db
     .select()
     .from(emailEvents)
-    .where(eq(emailEvents.id, id))
+    .where(and(eq(emailEvents.id, id), eq(emailEvents.userId, uid)))
     .limit(1);
   if (!rows.length) {
     return NextResponse.json({ error: "Email not found" }, { status: 404 });
@@ -43,15 +46,19 @@ export async function PATCH(
     await db
       .update(emailEvents)
       .set({ matchState: "ignored" })
-      .where(eq(emailEvents.id, id));
+      .where(and(eq(emailEvents.id, id), eq(emailEvents.userId, uid)));
     return NextResponse.json({ ok: true });
   }
 
   if (applicationId) {
+    // Never link an email to an application the current user doesn't own.
+    if (!(await ownedApplication(applicationId))) {
+      return NextResponse.json({ error: "Application not found" }, { status: 404 });
+    }
     await db
       .update(emailEvents)
       .set({ applicationId, matchState: "matched" })
-      .where(eq(emailEvents.id, id));
+      .where(and(eq(emailEvents.id, id), eq(emailEvents.userId, uid)));
 
     if (applyStatus) {
       await transitionStatus({

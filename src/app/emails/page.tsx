@@ -1,20 +1,31 @@
 import Link from "next/link";
-import { desc, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { applications, emailEvents, TERMINAL_STATUSES } from "@/lib/db/schema";
 import type { ApplicationStatus } from "@/lib/db/schema";
+import { currentUserId } from "@/lib/auth/current-user";
 import { EmailTriage } from "@/components/emails/EmailTriage";
 
 export const dynamic = "force-dynamic";
 
 export default async function EmailsPage() {
+  const uid = await currentUserId();
   const [emails, apps] = await Promise.all([
     db
       .select()
       .from(emailEvents)
-      .where(inArray(emailEvents.matchState, ["needs_review", "unmatched"]))
+      .where(
+        and(
+          inArray(emailEvents.matchState, ["needs_review", "unmatched"]),
+          eq(emailEvents.userId, uid),
+        ),
+      )
       .orderBy(desc(emailEvents.receivedAt)),
-    db.select().from(applications).orderBy(desc(applications.updatedAt)),
+    db
+      .select()
+      .from(applications)
+      .where(eq(applications.userId, uid))
+      .orderBy(desc(applications.updatedAt)),
   ]);
 
   const activeApps = apps

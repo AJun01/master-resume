@@ -84,11 +84,15 @@ export const applications = pgTable(
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => ({
-    companyRoleUnique: uniqueIndex("app_company_role_unique").on(
+    // Uniqueness is PER USER in the multi-tenant era — two users can both
+    // apply to the same company+role.
+    companyRoleUnique: uniqueIndex("app_user_company_role_unique").on(
+      t.userId,
       t.companyNormalized,
       t.roleNormalized,
     ),
     statusIdx: index("app_status_idx").on(t.status),
+    userIdx: index("app_user_idx").on(t.userId),
   }),
 );
 

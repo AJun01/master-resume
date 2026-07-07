@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { applications } from "../db/schema";
+import { currentUserId } from "../auth/current-user";
 import { getSetting, SETTING_KEYS } from "../db/settings";
 import { transitionStatus } from "./status";
 
@@ -28,10 +29,11 @@ export async function sweepGhosted(): Promise<number> {
   const days = await getGhostThresholdDays();
   const cutoff = Date.now() - days * 86_400_000;
 
+  const uid = await currentUserId();
   const rows = await db
     .select()
     .from(applications)
-    .where(eq(applications.status, "applied"));
+    .where(and(eq(applications.status, "applied"), eq(applications.userId, uid)));
 
   let flipped = 0;
   for (const app of rows) {

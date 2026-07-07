@@ -122,9 +122,11 @@ async function ensureSchema(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS app_company_role_unique
-      ON applications (company_normalized, role_normalized);
+    DROP INDEX IF EXISTS app_company_role_unique;
+    CREATE UNIQUE INDEX IF NOT EXISTS app_user_company_role_unique
+      ON applications (user_id, company_normalized, role_normalized);
     CREATE INDEX IF NOT EXISTS app_status_idx ON applications (status);
+    CREATE INDEX IF NOT EXISTS app_user_idx ON applications (user_id);
 
     CREATE TABLE IF NOT EXISTS jd_analyses (
       id TEXT PRIMARY KEY,

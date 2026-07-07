@@ -1,7 +1,8 @@
 import { db } from "../db";
 import { applications, statusEvents } from "../db/schema";
 import type { ApplicationStatus } from "../db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { currentUserId } from "../auth/current-user";
 import { newId } from "../util/id";
 
 export { STATUS_META, FUNNEL_ORDER } from "./status-meta";
@@ -16,10 +17,13 @@ export async function transitionStatus(opts: {
   source?: "manual" | "gmail" | "system";
   note?: string;
 }): Promise<void> {
+  const uid = await currentUserId();
   const rows = await db
     .select()
     .from(applications)
-    .where(eq(applications.id, opts.applicationId))
+    .where(
+      and(eq(applications.id, opts.applicationId), eq(applications.userId, uid)),
+    )
     .limit(1);
   if (!rows.length) throw new Error("Application not found");
   const app = rows[0];
@@ -40,7 +44,9 @@ export async function transitionStatus(opts: {
   await db
     .update(applications)
     .set(patch)
-    .where(eq(applications.id, opts.applicationId));
+    .where(
+      and(eq(applications.id, opts.applicationId), eq(applications.userId, uid)),
+    );
 
   await db.insert(statusEvents).values({
     id: newId("se"),
