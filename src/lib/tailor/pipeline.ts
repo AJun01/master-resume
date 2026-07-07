@@ -386,6 +386,7 @@ export async function runTailorPipeline(
 
   // ---- Write artifacts to disk ----
   const paths = buildResumePaths({
+    userId: await currentUserId(),
     name: master.personal.name,
     company,
     roleTitle,

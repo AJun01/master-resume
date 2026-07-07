@@ -1,5 +1,6 @@
 import path from "node:path";
 import { slug } from "../util/id";
+import { LOCAL_USER_ID } from "../auth/current-user";
 
 export const OUTPUT_ROOT = path.join(process.cwd(), "output", "resumes");
 
@@ -32,6 +33,10 @@ export function buildResumePaths(opts: {
   company: string;
   roleTitle: string;
   version: number;
+  /** Owner of the artifacts. The bootstrap local user keeps the legacy
+   * layout (no user segment); every other user is isolated under
+   * output/resumes/users/{userId}/ (roadmap P1; S3 keys mirror this in P5). */
+  userId?: string;
 }): ResumePaths {
   const date = today();
   const companySlug = slug(opts.company);
@@ -39,8 +44,14 @@ export function buildResumePaths(opts: {
   const nameSlug = slug(opts.name);
   const versionSuffix = opts.version > 1 ? `_v${opts.version}` : "";
 
+  const userSegment =
+    opts.userId && opts.userId !== LOCAL_USER_ID
+      ? ["users", opts.userId]
+      : [];
+
   const dir = path.join(
     OUTPUT_ROOT,
+    ...userSegment,
     date.slice(0, 7), // YYYY-MM month bucket
     date, // YYYY-MM-DD day bucket
     `${date}_${companySlug}_${roleSlug}${versionSuffix}`,

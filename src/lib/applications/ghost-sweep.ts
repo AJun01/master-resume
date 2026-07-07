@@ -2,14 +2,14 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { applications } from "../db/schema";
 import { currentUserId } from "../auth/current-user";
-import { getSetting, SETTING_KEYS } from "../db/settings";
+import { getUserSetting, SETTING_KEYS } from "../db/settings";
 import { transitionStatus } from "./status";
 
 export const DEFAULT_GHOST_THRESHOLD_DAYS = 21;
 
 /** Configurable via settings key `ghosted_threshold_days`; defaults to 21. */
 export async function getGhostThresholdDays(): Promise<number> {
-  const raw = await getSetting(SETTING_KEYS.ghostedThresholdDays);
+  const raw = await getUserSetting(SETTING_KEYS.ghostedThresholdDays);
   const n = raw ? parseInt(raw, 10) : NaN;
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_GHOST_THRESHOLD_DAYS;
 }

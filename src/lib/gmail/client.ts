@@ -1,9 +1,9 @@
 import { google } from "googleapis";
 import type { OAuth2Client } from "google-auth-library";
 import {
-  getSetting,
-  setSetting,
-  deleteSetting,
+  getUserSetting,
+  setUserSetting,
+  deleteUserSetting,
   SETTING_KEYS,
 } from "../db/settings";
 
@@ -36,13 +36,13 @@ export async function exchangeCode(code: string): Promise<void> {
   const oauth = getOAuthClient();
   const { tokens } = await oauth.getToken(code);
   if (tokens.refresh_token) {
-    await setSetting(SETTING_KEYS.gmailRefreshToken, tokens.refresh_token);
+    await setUserSetting(SETTING_KEYS.gmailRefreshToken, tokens.refresh_token);
   }
 }
 
 /** Build an authorized Gmail client, or null if not connected. */
 export async function getGmail() {
-  const refreshToken = await getSetting(SETTING_KEYS.gmailRefreshToken);
+  const refreshToken = await getUserSetting(SETTING_KEYS.gmailRefreshToken);
   if (!refreshToken) return null;
   const oauth = getOAuthClient();
   oauth.setCredentials({ refresh_token: refreshToken });
@@ -50,13 +50,13 @@ export async function getGmail() {
 }
 
 export async function isConnected(): Promise<boolean> {
-  const t = await getSetting(SETTING_KEYS.gmailRefreshToken);
+  const t = await getUserSetting(SETTING_KEYS.gmailRefreshToken);
   return t != null && t !== "";
 }
 
 /** Forget the stored refresh token (e.g. after Google rejects it). */
 export async function disconnectGmail(): Promise<void> {
-  await deleteSetting(SETTING_KEYS.gmailRefreshToken);
+  await deleteUserSetting(SETTING_KEYS.gmailRefreshToken);
 }
 
 /**
