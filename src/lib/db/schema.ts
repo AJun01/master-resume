@@ -36,6 +36,26 @@ export const users = pgTable("users", {
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
+/**
+ * Per-user profile content (roadmap P1): the multi-tenant home for what the
+ * git-ignored profile/ directory holds locally. The local bootstrap user may
+ * keep using the directory (editor-friendly); DB rows are authoritative for
+ * everyone else and for deployments. See src/lib/profile/store.ts.
+ */
+export const userProfiles = pgTable("user_profiles", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  /** Validated master.json content (schema-checked on every load). */
+  master: jsonb("master"),
+  /** Visual SOT reference (kept for the account page / sync tooling). */
+  resumeHtml: text("resume_html"),
+  styleCss: text("style_css"),
+  /** Referral character profile (optional). */
+  characterMd: text("character_md"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
 export const applications = pgTable(
   "applications",
   {

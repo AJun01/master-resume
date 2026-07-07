@@ -15,6 +15,7 @@
     "db:checkpoint": "tsx scripts/checkpoint.mts",
     "db:migrate-data": "tsx scripts/migrate-to-postgres.mts",
     "profile:init": "tsx scripts/profile-init.mts",
+    "profile:push": "tsx scripts/profile-push.mts",
     "migrate:output": "tsx scripts/migrate-output.mts",
     "eval": "tsx eval/run.mts"
   },

@@ -1,31 +1,26 @@
-import { promises as fs } from "node:fs";
-import { profilePath } from "../profile/paths";
+import { currentUserId } from "../auth/current-user";
+import { getProfileContent } from "../profile/store";
 import { masterSchema, type Master, type MasterBullet } from "./schema";
 
-/** Absolute path to the master.json content source of truth (profile dir). */
-export function masterPath(): string {
-  return profilePath("master.json");
-}
-
-let cached: { mtimeMs: number; data: Master } | null = null;
+const cached = new Map<string, { cacheKey: string; data: Master }>();
 
 /**
- * Load and validate master.json. Cached by file mtime so manual edits to
- * master.json are picked up without a server restart, while repeated tailor
- * calls in the same session avoid re-reading/parsing.
+ * Load and validate the current user's master.json (local profile/ dir for
+ * the bootstrap user, user_profiles row otherwise — see profile/store.ts).
+ * Cached per user by the store's cache token, so manual edits are picked up
+ * without a server restart while repeated tailor calls avoid re-parsing.
  */
-export async function loadMaster(): Promise<Master> {
-  const stat = await fs.stat(masterPath());
-  if (cached && cached.mtimeMs === stat.mtimeMs) return cached.data;
+export async function loadMaster(userId?: string): Promise<Master> {
+  const uid = userId ?? (await currentUserId());
+  const content = await getProfileContent(uid);
+  const hit = cached.get(uid);
+  if (hit && hit.cacheKey === content.cacheKey) return hit.data;
 
-  const raw = await fs.readFile(masterPath(), "utf8");
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(content.masterRaw);
   } catch (e) {
-    throw new Error(
-      `master.json is not valid JSON: ${(e as Error).message}`,
-    );
+    throw new Error(`master.json is not valid JSON: ${(e as Error).message}`);
   }
 
   const result = masterSchema.safeParse(parsed);
@@ -36,7 +31,7 @@ export async function loadMaster(): Promise<Master> {
     throw new Error(`master.json failed schema validation:\n${issues}`);
   }
 
-  cached = { mtimeMs: stat.mtimeMs, data: result.data };
+  cached.set(uid, { cacheKey: content.cacheKey, data: result.data });
   return result.data;
 }
 

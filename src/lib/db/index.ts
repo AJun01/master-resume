@@ -202,6 +202,15 @@ async function ensureSchema(pool: Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
+    CREATE TABLE IF NOT EXISTS user_profiles (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      master JSONB,
+      resume_html TEXT,
+      style_css TEXT,
+      character_md TEXT,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     INSERT INTO users (id, name) VALUES ('user_local', 'Local User')
       ON CONFLICT (id) DO NOTHING;
     UPDATE applications SET user_id = 'user_local' WHERE user_id IS NULL;

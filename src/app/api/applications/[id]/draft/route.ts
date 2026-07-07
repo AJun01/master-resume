@@ -4,7 +4,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { applications } from "@/lib/db/schema";
 import { loadMaster } from "@/lib/master/validate";
-import { loadCharacterProfile } from "@/lib/profile/paths";
+import { currentUserId } from "@/lib/auth/current-user";
+import { getProfileContent } from "@/lib/profile/store";
 import { generateApplicationDraft } from "@/lib/ats/application-draft";
 
 export const runtime = "nodejs";
@@ -54,7 +55,9 @@ export async function POST(
       roleTitle: app.roleTitle,
       masterJson: JSON.stringify(master),
       characterProfile:
-        parsed.data.kind === "referral" ? loadCharacterProfile() : null,
+        parsed.data.kind === "referral"
+          ? (await getProfileContent(await currentUserId())).characterMd
+          : null,
     });
     return NextResponse.json({ draft });
   } catch (e) {

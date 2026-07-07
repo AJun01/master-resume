@@ -58,15 +58,3 @@ export function profilePath(file: string): string {
   return path.join(PROFILE_DIR, file);
 }
 
-/**
- * The referral character profile, if the user has written one. Optional —
- * referral drafts fall back to resume-only evidence without it.
- */
-export function loadCharacterProfile(): string | null {
-  try {
-    const text = fs.readFileSync(profilePath("character.md"), "utf8").trim();
-    return text.length ? text : null;
-  } catch {
-    return null;
-  }
-}

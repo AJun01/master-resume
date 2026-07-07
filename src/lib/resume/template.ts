@@ -1,23 +1,13 @@
-import { promises as fs } from "node:fs";
-import { profilePath } from "../profile/paths";
-
-/** Path to the SSOT stylesheet (profile dir). */
-export function styleCssPath(): string {
-  return profilePath("style.css");
-}
+import { currentUserId } from "../auth/current-user";
+import { getProfileContent } from "../profile/store";
 
 const FONT_AWESOME_CDN =
   "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css";
 
-let cssCache: { mtimeMs: number; css: string } | null = null;
-
-/** Read the SSOT style.css, cached by mtime. */
-export async function loadStyleCss(): Promise<string> {
-  const stat = await fs.stat(styleCssPath());
-  if (cssCache && cssCache.mtimeMs === stat.mtimeMs) return cssCache.css;
-  const css = await fs.readFile(styleCssPath(), "utf8");
-  cssCache = { mtimeMs: stat.mtimeMs, css };
-  return css;
+/** Read the current user's SSOT style.css (profile store handles caching). */
+export async function loadStyleCss(userId?: string): Promise<string> {
+  const uid = userId ?? (await currentUserId());
+  return (await getProfileContent(uid)).styleCss;
 }
 
 /**
