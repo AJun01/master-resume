@@ -8,6 +8,7 @@ const navItems = [
   { href: "/tailor", label: "Tailor" },
   { href: "/applications", label: "Applications" },
   { href: "/emails", label: "Emails" },
+  { href: "/account", label: "Account" },
 ];
 
 export function NavLinks() {
