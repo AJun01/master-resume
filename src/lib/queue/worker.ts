@@ -1,0 +1,142 @@
+import type PgBoss from "pg-boss";
+import { runTailorPipeline } from "../tailor/pipeline";
+import { setActiveAbortSignal } from "../claude/client";
+import {
+  TAILOR_DLQ,
+  TAILOR_QUEUE,
+  WORKER_CONCURRENCY,
+  isCancellation,
+  isRetryableError,
+} from "./config";
+import {
+  getJobById,
+  isCancelRequested,
+  markActive,
+  markCancelled,
+  markCompleted,
+  markFailed,
+  moveToDeadLetter,
+  recordFailure,
+  saveProgress,
+} from "./jobs";
+import type { TailorJobData, TailorJobInput, TailorJobResult } from "./types";
+
+/**
+ * Register the tailor + dead-letter workers on a started pg-boss instance
+ * (roadmap P3 items 1–3). Runs in the standalone `npm run worker` process, one
+ * job at a time (WORKER_CONCURRENCY), which preserves the pre-queue "single
+ * tailor run" invariant and bounds Anthropic token/rate exposure.
+ */
+export async function registerWorkers(boss: PgBoss): Promise<void> {
+  await boss.work<TailorJobData>(
+    TAILOR_QUEUE,
+    { batchSize: WORKER_CONCURRENCY },
+    async (jobs) => {
+      for (const job of jobs) await runOne(job.data.jobId);
+    },
+  );
+
+  // Dead-letter drain: pg-boss routes retry-exhausted jobs here. We record them
+  // for the admin view; the operator retries or dismisses from there.
+  await boss.work<TailorJobData>(TAILOR_DLQ, async (jobs) => {
+    for (const job of jobs) {
+      await moveToDeadLetter(job.data.jobId, TAILOR_QUEUE);
+    }
+  });
+
+  console.log(
+    `[worker] listening: ${TAILOR_QUEUE} (concurrency ${WORKER_CONCURRENCY}), ${TAILOR_DLQ}`,
+  );
+}
+
+/**
+ * Run one tailor job. Throws ONLY for retryable failures so pg-boss backs off
+ * and re-invokes (and, once exhausted, dead-letters). Terminal failures and
+ * cancellations are handled in-band (no throw → no retry).
+ */
+async function runOne(jobId: string): Promise<void> {
+  const row = await getJobById(jobId);
+  if (!row) {
+    console.warn(`[worker] job ${jobId} has no row — skipping`);
+    return;
+  }
+  if (row.cancelRequested) {
+    await markCancelled(jobId);
+    return;
+  }
+
+  await markActive(jobId);
+  const input = row.input as TailorJobInput;
+  const controller = new AbortController();
+  setActiveAbortSignal(controller.signal);
+
+  try {
+    const result = await runTailorPipeline(
+      input,
+      async (p) => {
+        // Best-effort progress persistence — a transient DB hiccup must not
+        // fail an otherwise-healthy run, so swallow write/read errors here.
+        try {
+          await saveProgress(jobId, p);
+        } catch (e) {
+          console.warn(`[worker] ${jobId} progress write failed (ignored):`, e);
+        }
+        // Cooperative cancel: checked between pipeline stages. Abort in-flight
+        // model calls too so we stop billing immediately. Only a confirmed
+        // cancel throws (this reporter is awaited by the pipeline).
+        let cancelled = false;
+        try {
+          cancelled = await isCancelRequested(jobId);
+        } catch {
+          /* treat an unknown cancel state as "not cancelled" */
+        }
+        if (cancelled) {
+          controller.abort();
+          throw new Error("Job cancelled by user");
+        }
+      },
+      row.userId,
+    );
+
+    const jobResult: TailorJobResult = {
+      applicationId: result.applicationId,
+      resumeVersionId: result.resumeVersionId,
+      version: result.version,
+      company: result.company,
+      roleTitle: result.roleTitle,
+      strategy: result.tailor.overall_strategy,
+      atsScore: result.qa.atsScore,
+      qaPassed: result.qa.passed,
+      costUSD: result.costUSD,
+      criticScore: result.critic?.score.total ?? null,
+      fitScore: result.fit?.evaluation.fit_score ?? null,
+      jdFocus: result.fit?.evaluation.jd_primary_focus ?? null,
+      objective: Math.round(result.objective * 100),
+      attempts: result.attempts,
+      suggestionsCount: result.suggestions.length,
+    };
+    await markCompleted(jobId, jobResult);
+    console.log(
+      `[worker] ${jobId} completed — ${jobResult.company} / ${jobResult.roleTitle} v${jobResult.version} (ATS ${jobResult.atsScore}, $${jobResult.costUSD.toFixed(3)})`,
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+
+    if (isCancellation(e)) {
+      await markCancelled(jobId);
+      console.log(`[worker] ${jobId} cancelled`);
+      return; // handled — no retry
+    }
+
+    if (isRetryableError(e)) {
+      await recordFailure(jobId, msg, true);
+      console.warn(`[worker] ${jobId} retryable failure — pg-boss will back off: ${msg}`);
+      throw e; // pg-boss retries (backoff) → dead-letters when exhausted
+    }
+
+    await markFailed(jobId, msg);
+    console.error(`[worker] ${jobId} terminal failure (no retry): ${msg}`);
+  } finally {
+    setActiveAbortSignal(null);
+  }
+}

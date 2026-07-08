@@ -46,6 +46,7 @@ QA findings use `src/lib/qa/types.ts` — severities `blocker | warning | info`.
 - **@anthropic-ai/sdk** — **server-side only**; the API key must never reach the browser. Client wrapper: `src/lib/claude/client.ts`. Default model from `ANTHROPIC_MODEL` env, falls back to `claude-sonnet-4-20250514`. `temperature` is intentionally omitted (newer models reject it).
 - **googleapis** — Gmail OAuth + read-only polling (`src/lib/gmail/`).
 - **puppeteer** — text-based PDF generation from SSOT HTML.
+- **pg-boss** (Postgres job queue, roadmap P3) — `src/lib/queue/`. `POST /api/tailor` no longer runs the pipeline inline; it **enqueues** and returns `{jobId, deduped}`. The standalone `npm run worker` process consumes jobs and runs `runTailorPipeline(input, onProgress, userId)` (userId is now explicit — the worker has no request/session). The `tailor_jobs` row is the authoritative job state; `GET /api/tailor/stream?jobId` is a reconnect-safe SSE that tails it. pg-boss owns retry/backoff/dead-letter; `src/lib/queue/config.ts` holds the knobs + the retryable-vs-terminal error classifier. Run `npm run dev` and `npm run worker` together in dev.
 
 ## Data model (`src/lib/db/schema.ts`)
 
@@ -55,6 +56,8 @@ QA findings use `src/lib/qa/types.ts` — severities `blocker | warning | info`.
 - `statusEvents` — full status-transition timeline; `source` = `manual | gmail | system`.
 - `emailEvents` — parsed recruiting emails; `matchState` = `unmatched | matched | auto_applied | needs_review | ignored`.
 - `settings` — key/value (e.g. Gmail tokens).
+- `tailorJobs` — one row per queued tailor run (roadmap P3): `status` (queued/active/completed/failed/dead/cancelled), `input` snapshot, live `progress`, `result`, `idempotencyKey`, `attempts`, `cancelRequested`. Its `id` is also the pg-boss job id + SSE stream key (a uuid).
+- `jobDeadLetter` — retry-exhausted jobs, surfaced in the `/jobs` admin view with manual retry.
 
 Status constants live in the client-safe `src/lib/applications/status-meta.ts` (re-exported from schema). Use those — don't hardcode status strings.
 

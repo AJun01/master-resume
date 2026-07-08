@@ -5,7 +5,7 @@
 > percentage, and appending a session-log row. Percentages come from the
 > weighted checklist below — never estimated by feel.
 
-## Overall progress: **43%** — PHASE 2 CODE-COMPLETE (45% once AJ live-verifies login + invite)
+## Overall progress: **60%** — P3 RELIABILITY CORE CODE-COMPLETE (63% once AJ live-verifies the worker path; +2 more from the pending P2 login/invite checks)
 
 Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
@@ -28,10 +28,10 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
 ## Phase 3 — LLM job queue (25 pts)
 
-- [ ] (7) pg-boss queue: enqueue → job_id → worker consumes; SSE keyed by job id, reconnect-safe
-- [ ] (5) Retry + exponential backoff on 429/529/5xx, capped attempts
-- [ ] (4) Dead-letter table + admin view + manual retry
-- [ ] (4) Idempotency key = hash(user + normalized JD + master version); duplicate returns existing
+- [~] (7, counting 6) pg-boss queue — run #9: `src/lib/queue/*` (boss singleton, config, idempotency, jobs, worker) + standalone `npm run worker`; `POST /api/tailor` now enqueues → returns `{jobId, deduped}`; `GET /api/tailor/stream?jobId` is a reconnect-safe SSE that tails the authoritative `tailor_jobs` row (survives reload via sessionStorage); job id doubles as the pg-boss uuid + SSE key. tsc ✓, audited (fixed the pg-boss-v10 non-uuid-id blocker). Final point on AJ's live enqueue→worker→SSE smoke test.
+- [~] (5, counting 4) Retry + exponential backoff — run #9: queue policy `retryLimit`/`retryDelay`/`retryBackoff` (env-tunable, `queue/config.ts`) layered over the SDK's own per-call retries; `isRetryableError` only spends attempts on 429/529/5xx/timeout, terminal (4xx/schema/config/cancel) fails fast. Classifier unit-tested (`scripts/queue-selftest.mts`). Final point on observing a live backoff+retry.
+- [~] (4, counting 3) Dead-letter table + admin view + manual retry — run #9: exhausted retryable jobs routed by pg-boss to the `tailor_dead_letter` queue → recorded in `job_dead_letter`; `/jobs` admin page (user-scoped) lists jobs + DLQ with one-click retry; `POST /api/jobs/[id]/retry` re-enqueues from the stored input snapshot and resolves the DLQ row. tsc ✓. Final point on a live forced-failure → DLQ → retry.
+- [x] (4) Idempotency key = hash(user + normalized JD + master version) — run #9: `computeIdempotencyKey` = sha256(userId · whitespace/case-normalized JD · master **content** hash); `enqueueTailor` returns the existing live/completed job on a duplicate (`deduped:true`) and excludes failed/dead/cancelled so retries aren't blocked. Determinism + normalization + version-busting unit-tested.
 - [ ] (3) Per-user quotas + `usage_ledger` (aggregate the per-call cost log)
 - [ ] (2) Batch judge/critic calls (eval-verified no quality drift)
 
@@ -60,6 +60,7 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 | 6 | 2026-07-05 | 25% | 36% | P2 core via fresh-context subagent, audited: Auth.js v5 (Google-only, JWT, edge-safe split config, disabled-by-default until AUTH_SECRET set), invites with atomic redemption, signin page, sign-out header, invite:create script. tsc ✓, security spot-checks ✓. |
 | 7 | 2026-07-05 | 36% | 40% | Auth-surface rate limiting: three-layer middleware (rate limit → solo-dev pass-through → session gate), matcher widened to cover /api/auth + /signin. tsc ✓, limiter behavior verified via compiled unit test. |
 | 8 | 2026-07-05 | 40% | 43% | Account page via subagent, audited (currentUserId scoping + masterSchema gate confirmed): profile editor UI, dual-backend saves, cache invalidation. tsc ✓. P2 code-complete. |
+| 9 | 2026-07-08 | 43% | 60% | P3 reliability core (items 1–4) code-complete: pg-boss v10 queue (`src/lib/queue/*`) + standalone `npm run worker`; tailor flow moved off the inline request onto enqueue→worker→reconnect-safe SSE tailing the `tailor_jobs` row; new `tailor_jobs` + `job_dead_letter` tables (schema + ensureSchema DDL); pipeline threads explicit `userId`; retry/backoff with a retryable-vs-terminal classifier; dead-letter routing + `/jobs` admin view + manual retry; content-hash idempotency dedupe. Fresh-context audit found+fixed a blocker (pg-boss requires a uuid job id) and a warning (fire-and-forget progress reporter → made the reporter awaited). tsc ✓, queue self-test 9/9 ✓. Held 3 pts pending AJ's live worker smoke test. |
 
 ## AJ verification steps for run #6 (flips the 36% → 38%)
 
@@ -69,7 +70,37 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 4. `npm run dev` → incognito → should land on /signin → invite code + Google → in
 5. Solo-dev mode anytime: set `AUTH_DISABLED=1` (or remove AUTH_SECRET)
 
+## AJ verification steps for run #9 (flips 60% → 63%)
+
+1. `npm install` (adds `pg-boss` ^10.4.2 — already in package.json).
+2. Two terminals against the same `.env` (needs `DATABASE_URL` + `ANTHROPIC_API_KEY`):
+   `npm run dev` and `npm run worker`. The worker logs `ready — waiting for jobs`
+   and pg-boss creates its own `pgboss` schema on first start.
+3. Tailor a JD → the page should show a stable stepper; **reload mid-run** → it
+   resumes the same job (reconnect-safe). Confirm the application + resume
+   version land exactly as before.
+4. Idempotency: submit the *same* JD again unchanged → should return instantly
+   with the "already tailored — showing the existing run" notice (`deduped`).
+5. Dead-letter/retry: temporarily break it (e.g. bad `ANTHROPIC_API_KEY` is
+   *terminal* → `failed`; to see the DLQ, force a retryable failure such as
+   pointing at an overloaded/invalid model endpoint) → the job lands on `/jobs`;
+   click **Retry** → a fresh job is enqueued from the stored input.
+6. Optional knobs: `QUEUE_RETRY_LIMIT`, `QUEUE_RETRY_DELAY_SEC`,
+   `QUEUE_RETRY_BACKOFF`, `QUEUE_JOB_EXPIRE_SEC` (see `src/lib/queue/config.ts`).
+
+Known beta limitations (revisit later): a job in retry-backoff still shows
+`active` (error text is populated); the idempotency index is non-unique
+(single-user race window — P5 can add a unique partial index); worker
+concurrency is 1 by design (the pipeline's abort signal is process-global).
+
 ## Decisions
+
+- **Job queue: pg-boss v10** (run #9). Postgres-native (no Redis), reuses
+  `DATABASE_URL`, owns its `pgboss` schema. Our `tailor_jobs` row is the
+  authoritative, user-facing state the SSE stream tails; pg-boss owns
+  scheduling/retry/backoff/dead-letter. Worker is a standalone `npm run worker`
+  process (decouples the multi-minute pipeline from any request/serverless
+  timeout). The row id **is** the pg-boss job id, so it must be a real uuid.
 
 - **Postgres hosting: Neon** (run #1). DONE — live since run #2.
 - **Auth (run #5 pre-decisions for P2)**: Auth.js (next-auth v5) with

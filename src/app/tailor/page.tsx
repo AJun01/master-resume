@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 const REFERRAL_OPTIONS = [
@@ -18,6 +18,8 @@ const STEPS: { key: string; label: string }[] = [
   { key: "refine", label: "Scoring JD-fit" },
   { key: "save", label: "Saving" },
 ];
+
+const ACTIVE_JOB_KEY = "tailor:activeJobId";
 
 interface DoneResult {
   applicationId: string;
@@ -45,13 +47,95 @@ export default function TailorPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [activeStep, setActiveStep] = useState(-1);
   const [liveLabel, setLiveLabel] = useState<string | null>(null);
   const [result, setResult] = useState<DoneResult | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+
+  const esRef = useRef<EventSource | null>(null);
+  const errCount = useRef(0);
+
+  const cleanupStream = useCallback(() => {
+    esRef.current?.close();
+    esRef.current = null;
+    try {
+      sessionStorage.removeItem(ACTIVE_JOB_KEY);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const startStream = useCallback(
+    (id: string) => {
+      esRef.current?.close();
+      errCount.current = 0;
+      const es = new EventSource(
+        `/api/tailor/stream?jobId=${encodeURIComponent(id)}`,
+      );
+      esRef.current = es;
+
+      es.onmessage = (e) => {
+        let evt: Record<string, unknown>;
+        try {
+          evt = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        if (evt.type === "progress") {
+          errCount.current = 0;
+          setActiveStep((evt.index as number) - 1);
+          setLiveLabel(typeof evt.label === "string" ? evt.label : null);
+        } else if (evt.type === "done") {
+          setActiveStep(STEPS.length);
+          setResult(evt as unknown as DoneResult);
+          setLoading(false);
+          cleanupStream();
+        } else if (evt.type === "error") {
+          setError((evt.message as string) || "Tailoring failed");
+          setActiveStep(-1);
+          setLoading(false);
+          cleanupStream();
+        }
+      };
+
+      // A transient drop makes EventSource auto-reconnect to the same jobId and
+      // resume from the current step (the row is the source of truth). Only give
+      // up after several consecutive failures so a stale id can't spin forever.
+      es.onerror = () => {
+        errCount.current += 1;
+        if (errCount.current > 6) {
+          setError("Lost connection to the job stream. Check the Jobs page.");
+          setLoading(false);
+          cleanupStream();
+        }
+      };
+    },
+    [cleanupStream],
+  );
+
+  // Resume a run in progress after a page reload / navigation (reconnect-safe).
+  useEffect(() => {
+    let id: string | null = null;
+    try {
+      id = sessionStorage.getItem(ACTIVE_JOB_KEY);
+    } catch {
+      /* ignore */
+    }
+    if (id) {
+      setJobId(id);
+      setLoading(true);
+      setActiveStep(0);
+      startStream(id);
+    }
+    return () => {
+      esRef.current?.close();
+    };
+  }, [startStream]);
 
   async function runTailor() {
     setError(null);
+    setNotice(null);
     setResult(null);
     setActiveStep(-1);
     setLiveLabel(null);
@@ -60,9 +144,6 @@ export default function TailorPage() {
       return;
     }
     setLoading(true);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
 
     try {
       const res = await fetch("/api/tailor", {
@@ -75,59 +156,53 @@ export default function TailorPage() {
           referralSource,
           jdUrl: jdUrl || undefined,
         }),
-        signal: controller.signal,
       });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to enqueue");
 
-      if (!res.ok || !res.body) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Tailoring failed");
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let finished = false;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const chunks = buffer.split("\n\n");
-        buffer = chunks.pop() ?? "";
-        for (const chunk of chunks) {
-          const line = chunk.trim();
-          if (!line.startsWith("data:")) continue;
-          const evt = JSON.parse(line.slice(5).trim());
-
-          if (evt.type === "progress") {
-            setActiveStep(evt.index - 1);
-            setLiveLabel(typeof evt.label === "string" ? evt.label : null);
-          } else if (evt.type === "done") {
-            finished = true;
-            setActiveStep(STEPS.length);
-            setResult(evt as DoneResult);
-          } else if (evt.type === "error") {
-            throw new Error(evt.message || "Tailoring failed");
-          }
-        }
-      }
-
-      // Stream ended without done/error → connection was cut mid-run (e.g. a
-      // dev rebuild). The server aborts the run; surface it instead of
-      // freezing on the current step forever.
-      if (!finished) {
-        throw new Error(
-          "Progress stream was interrupted; the run was aborted server-side. Check the application list before retrying — a version may already have been saved.",
+      const id = data.jobId as string;
+      setJobId(id);
+      setActiveStep(0);
+      if (data.deduped) {
+        setNotice(
+          "This job description + resume was already tailored — showing the existing run.",
         );
       }
+      try {
+        sessionStorage.setItem(ACTIVE_JOB_KEY, id);
+      } catch {
+        /* ignore */
+      }
+      startStream(id);
     } catch (e) {
-      if ((e as Error).name === "AbortError") return;
-      setError(e instanceof Error ? e.message : "Tailoring failed");
-    } finally {
+      setError(e instanceof Error ? e.message : "Failed to enqueue");
       setLoading(false);
-      abortRef.current = null;
     }
+  }
+
+  async function cancel() {
+    if (!jobId) return;
+    try {
+      await fetch("/api/tailor/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobId }),
+      });
+      // The worker stops between stages; the stream will emit a cancelled error.
+    } catch {
+      /* the cooperative flag is set server-side regardless */
+    }
+  }
+
+  function reset() {
+    cleanupStream();
+    setResult(null);
+    setActiveStep(-1);
+    setError(null);
+    setNotice(null);
+    setJobId(null);
+    setLoading(false);
+    setJdText("");
   }
 
   return (
@@ -135,8 +210,8 @@ export default function TailorPage() {
       <h1 className="text-lg font-semibold">Tailor a resume</h1>
       <p className="mt-1 text-sm text-muted">
         Paste a job description. Your verified baseline is kept by default and
-        only aligned to what the JD clearly warrants. Review, edit, and export
-        on the application page.
+        only aligned to what the JD clearly warrants. The run is queued and
+        processed by the worker — you can safely reload this page while it runs.
       </p>
 
       <div className="mt-6 space-y-4">
@@ -195,19 +270,27 @@ export default function TailorPage() {
           </Field>
         </div>
 
-        {!result && (
+        {!result && !loading && (
           <button
             onClick={runTailor}
             disabled={loading}
             className="w-full rounded bg-accent px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           >
-            {loading ? "Tailoring…" : "Tailor Resume"}
+            Tailor Resume
           </button>
         )}
 
+        {notice && (
+          <div className="rounded border-l-2 border-accent bg-accent/5 px-3 py-2 text-sm text-muted">
+            {notice}
+          </div>
+        )}
         {error && (
           <div className="rounded border-l-2 border-danger bg-danger/5 px-3 py-2 text-sm text-danger">
-            {error}
+            {error}{" "}
+            <Link href="/jobs" className="underline">
+              View jobs
+            </Link>
           </div>
         )}
 
@@ -238,6 +321,16 @@ export default function TailorPage() {
                 </li>
               );
             })}
+            {loading && !result && (
+              <li className="pt-1">
+                <button
+                  onClick={cancel}
+                  className="text-xs text-muted underline hover:text-danger"
+                >
+                  Cancel this run
+                </button>
+              </li>
+            )}
           </ol>
         )}
 
@@ -280,11 +373,7 @@ export default function TailorPage() {
                 Go to this application →
               </Link>
               <button
-                onClick={() => {
-                  setResult(null);
-                  setActiveStep(-1);
-                  setJdText("");
-                }}
+                onClick={reset}
                 className="rounded border border-line px-4 py-2 text-sm hover:bg-canvas"
               >
                 Tailor another

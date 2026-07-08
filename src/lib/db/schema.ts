@@ -218,6 +218,77 @@ export const settings = pgTable("settings", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * LLM job queue state (roadmap P3). pg-boss owns scheduling/retry/backoff in
+ * its own `pgboss` schema; this table is OUR authoritative, user-visible record
+ * of each tailor job: the id doubles as the pg-boss job id and the SSE stream
+ * key. The stream route tails this row (reconnect-safe), the worker writes
+ * progress/result into it, and idempotency dedupe queries it. `input` is the
+ * enqueue snapshot so a manual retry can reconstruct the run.
+ */
+export const tailorJobs = pgTable(
+  "tailor_jobs",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    /** sha256(user · normalized JD · master version) — see queue/idempotency. */
+    idempotencyKey: text("idempotency_key").notNull(),
+    /** queued | active | completed | failed | dead | cancelled */
+    status: text("status").notNull().default("queued"),
+    /** TailorPipelineInput snapshot (jdText, company, role, referral, urls). */
+    input: jsonb("input").notNull(),
+    /** Latest TailorProgress step the worker emitted (drives the SSE stepper). */
+    progress: jsonb("progress"),
+    /** TailorJobResult on success (mirrors the old `done` SSE payload). */
+    result: jsonb("result"),
+    /** Last failure message (kept across retries; surfaced in the admin view). */
+    error: text("error"),
+    /** Whether the last error was classified retryable (transient) vs terminal. */
+    retryable: boolean("retryable"),
+    /** Worker increments on each attempt start (pg-boss retries re-invoke it). */
+    attempts: integer("attempts").notNull().default(0),
+    /** Cooperative cancel flag; the worker checks it between pipeline stages. */
+    cancelRequested: boolean("cancel_requested").notNull().default(false),
+    applicationId: text("application_id"),
+    resumeVersionId: text("resume_version_id"),
+    startedAt: ts("started_at"),
+    finishedAt: ts("finished_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    idemIdx: index("tj_user_idem_idx").on(t.userId, t.idempotencyKey),
+    userStatusIdx: index("tj_user_status_idx").on(t.userId, t.status),
+    statusIdx: index("tj_status_idx").on(t.status),
+  }),
+);
+
+/**
+ * Dead-letter table (roadmap P3 item 3): jobs whose retryable failures were
+ * exhausted are routed here by pg-boss's dead-letter queue and recorded for the
+ * admin view. A manual retry re-enqueues from `input` and stamps `resolvedAt`.
+ */
+export const jobDeadLetter = pgTable(
+  "job_dead_letter",
+  {
+    id: text("id").primaryKey(),
+    /** The originating tailor_jobs.id. */
+    jobId: text("job_id").notNull(),
+    userId: text("user_id").notNull(),
+    queue: text("queue").notNull(),
+    input: jsonb("input").notNull(),
+    error: text("error"),
+    attempts: integer("attempts"),
+    failedAt: ts("failed_at").notNull().defaultNow(),
+    /** Set when an operator retried or dismissed the entry. */
+    resolvedAt: ts("resolved_at"),
+  },
+  (t) => ({
+    userIdx: index("dlq_user_idx").on(t.userId),
+    jobIdx: index("dlq_job_idx").on(t.jobId),
+  }),
+);
+
 export type Application = typeof applications.$inferSelect;
 export type NewApplication = typeof applications.$inferInsert;
 export type ResumeVersion = typeof resumeVersions.$inferSelect;
@@ -225,3 +296,6 @@ export type JdAnalysisRow = typeof jdAnalyses.$inferSelect;
 export type StatusEvent = typeof statusEvents.$inferSelect;
 export type EmailEvent = typeof emailEvents.$inferSelect;
 export type User = typeof users.$inferSelect;
+export type TailorJob = typeof tailorJobs.$inferSelect;
+export type NewTailorJob = typeof tailorJobs.$inferInsert;
+export type JobDeadLetterRow = typeof jobDeadLetter.$inferSelect;

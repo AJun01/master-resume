@@ -53,7 +53,7 @@ export interface TailorProgress {
   total: number;
 }
 
-export type ProgressFn = (p: TailorProgress) => void;
+export type ProgressFn = (p: TailorProgress) => void | Promise<void>;
 
 const PROGRESS_STEPS: { key: TailorProgress["key"]; label: string }[] = [
   { key: "analyze", label: "Analyzing the job description" },
@@ -68,11 +68,13 @@ function makeReporter(onProgress?: ProgressFn) {
   const total = PROGRESS_STEPS.length;
   // labelOverride lets a long step show live sub-status (e.g. "Re-tailoring…")
   // so the UI doesn't look frozen on one step.
-  return (key: TailorProgress["key"], labelOverride?: string) => {
+  // Awaited so a consumer (the queue worker) can reliably persist each step and
+  // signal cancellation by throwing — a fire-and-forget call would drop both.
+  return async (key: TailorProgress["key"], labelOverride?: string) => {
     if (!onProgress) return;
     const index = PROGRESS_STEPS.findIndex((s) => s.key === key) + 1;
     const step = PROGRESS_STEPS[index - 1];
-    onProgress({ key, label: labelOverride ?? step.label, index, total });
+    await onProgress({ key, label: labelOverride ?? step.label, index, total });
   };
 }
 
@@ -174,12 +176,16 @@ const addUsage = (a: Usage, b: Usage): Usage => ({
 export async function runTailorPipeline(
   input: TailorPipelineInput,
   onProgress?: ProgressFn,
+  userId?: string,
 ): Promise<TailorPipelineResult> {
   const report = makeReporter(onProgress);
-  const master = await loadMaster();
+  // The queue worker runs outside any request, so it passes the job's owner
+  // explicitly; the inline/legacy path falls back to the session user.
+  const uid = userId ?? (await currentUserId());
+  const master = await loadMaster(uid);
 
   // ---- Pass 1: JD analysis ----
-  report("analyze");
+  await report("analyze");
   const { analysis, promptVersion: jdPromptVer, usage: u1 } = await analyzeJd(
     input.jdText,
   );
@@ -193,15 +199,15 @@ export async function runTailorPipeline(
   ).trim();
 
   // ---- Pass 2 + resolve + render + QA (attempt 1) ----
-  report("tailor");
+  await report("tailor");
   let attempt = await runAttempt(master, input.jdText, analysis);
-  report("render");
-  report("qa");
+  await report("render");
+  await report("qa");
   let totalUsage = addUsage(u1, attempt.usage);
   let attempts = 1;
 
   // ---- Critics (objective function) + bounded truth-guarded re-tailor ----
-  report("refine");
+  await report("refine");
   let critic = await scoreCriticSafe(attempt.txt);
   let fit = await scoreFitSafe(attempt.txt, input.jdText);
   if (critic) totalUsage = addUsage(totalUsage, critic.usage);
@@ -245,7 +251,7 @@ export async function runTailorPipeline(
     shouldRetailor &&
     attempt.qa.changeRatio < budget
   ) {
-    report("refine", "Re-tailoring for a stronger match");
+    await report("refine", "Re-tailoring for a stronger match");
     const feedback: TailorFeedback = {
       recoverableKeywords: headroom1.recoverableKeywords,
       rubricGaps: critic?.evaluation.areas_for_improvement ?? [],
@@ -301,10 +307,9 @@ export async function runTailorPipeline(
   const costUSD = estimateCostUSD(totalUsage);
 
   // ---- Upsert application (company+role unique → version bump) ----
-  report("save");
+  await report("save");
   const companyNorm = normalize(company);
   const roleNorm = normalize(roleTitle);
-  const uid = await currentUserId();
 
   const existing = await db
     .select()
@@ -386,7 +391,7 @@ export async function runTailorPipeline(
 
   // ---- Write artifacts to disk ----
   const paths = buildResumePaths({
-    userId: await currentUserId(),
+    userId: uid,
     name: master.personal.name,
     company,
     roleTitle,

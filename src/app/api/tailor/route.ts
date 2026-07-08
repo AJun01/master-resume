@@ -1,15 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { runTailorPipeline } from "@/lib/tailor/pipeline";
-import { setActiveAbortSignal } from "@/lib/claude/client";
-
-/** One tailor run at a time (globalThis survives dev HMR module reloads). */
-const g = globalThis as typeof globalThis & { __tailorRunning?: boolean };
+import { currentUserId } from "@/lib/auth/current-user";
+import { enqueueTailor } from "@/lib/queue/jobs";
 
 export const runtime = "nodejs";
-// Pipeline can make up to 5 model calls (analyze + tailor + critic + re-tailor
-// + critic). Give it headroom so a slow run isn't cut mid-flight.
-export const maxDuration = 300;
 
 const bodySchema = z.object({
   jdText: z.string().min(20, "Paste a fuller job description (>= 20 chars)."),
@@ -23,9 +17,13 @@ const bodySchema = z.object({
 });
 
 /**
- * Streams the 3-pass tailoring pipeline as Server-Sent Events so the UI can
- * show live step-by-step progress. Emits `progress` events per stage and a
- * final `done` (or `error`) event.
+ * Enqueue a tailor run (roadmap P3). Returns immediately with a stable job id;
+ * the standalone worker consumes the job and the client tails progress via
+ * GET /api/tailor/stream?jobId=…. A duplicate request (same user + JD + master
+ * version) returns the existing job (`deduped: true`) instead of paying twice.
+ *
+ * Replaces the old inline SSE pipeline: no more in-process run lock, and no
+ * serverless request timeout bounding a multi-minute pipeline.
  */
 export async function POST(req: Request) {
   let json: unknown;
@@ -43,78 +41,13 @@ export async function POST(req: Request) {
     );
   }
 
-  if (g.__tailorRunning) {
-    return NextResponse.json(
-      {
-        error:
-          "A tailor run is already in progress — wait for it to finish (or restart the server if it's stuck).",
-      },
-      { status: 409 },
-    );
+  try {
+    const userId = await currentUserId();
+    const { jobId, deduped } = await enqueueTailor(userId, parsed.data);
+    return NextResponse.json({ jobId, deduped });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Failed to enqueue tailor job";
+    const status = /unauthorized/i.test(msg) ? 401 : 500;
+    return NextResponse.json({ error: msg }, { status });
   }
-  g.__tailorRunning = true;
-  // Browser disconnect / cancel aborts every remaining Claude call in the run
-  // instead of letting it finish (and bill) in the background.
-  setActiveAbortSignal(req.signal);
-
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    async start(controller) {
-      const send = (obj: unknown) => {
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
-        } catch {
-          // client already disconnected; the abort signal stops the pipeline
-        }
-      };
-
-      try {
-        const result = await runTailorPipeline(parsed.data, (p) =>
-          send({ type: "progress", ...p }),
-        );
-        send({
-          type: "done",
-          applicationId: result.applicationId,
-          resumeVersionId: result.resumeVersionId,
-          version: result.version,
-          company: result.company,
-          roleTitle: result.roleTitle,
-          strategy: result.tailor.overall_strategy,
-          atsScore: result.qa.atsScore,
-          qaPassed: result.qa.passed,
-          costUSD: result.costUSD,
-          criticScore: result.critic?.score.total ?? null,
-          fitScore: result.fit?.evaluation.fit_score ?? null,
-          jdFocus: result.fit?.evaluation.jd_primary_focus ?? null,
-          objective: Math.round(result.objective * 100),
-          attempts: result.attempts,
-          suggestionsCount: result.suggestions.length,
-        });
-      } catch (e) {
-        const raw = e instanceof Error ? e.message : "Tailoring failed";
-        // Anthropic transient capacity errors → friendly, actionable message.
-        const friendly =
-          /overload|529|rate.?limit|429|too many requests/i.test(raw)
-            ? "Anthropic's API is busy right now (temporary overload). Wait a moment and try again — your input is fine."
-            : raw;
-        send({ type: "error", message: friendly });
-      } finally {
-        g.__tailorRunning = false;
-        setActiveAbortSignal(null);
-        try {
-          controller.close();
-        } catch {
-          // stream may already be closed if the client disconnected
-        }
-      }
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    },
-  });
 }

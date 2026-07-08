@@ -221,6 +221,43 @@ async function ensureSchema(pool: Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
+    CREATE TABLE IF NOT EXISTS tailor_jobs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      input JSONB NOT NULL,
+      progress JSONB,
+      result JSONB,
+      error TEXT,
+      retryable BOOLEAN,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      cancel_requested BOOLEAN NOT NULL DEFAULT false,
+      application_id TEXT,
+      resume_version_id TEXT,
+      started_at TIMESTAMPTZ,
+      finished_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS tj_user_idem_idx ON tailor_jobs (user_id, idempotency_key);
+    CREATE INDEX IF NOT EXISTS tj_user_status_idx ON tailor_jobs (user_id, status);
+    CREATE INDEX IF NOT EXISTS tj_status_idx ON tailor_jobs (status);
+
+    CREATE TABLE IF NOT EXISTS job_dead_letter (
+      id TEXT PRIMARY KEY,
+      job_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      queue TEXT NOT NULL,
+      input JSONB NOT NULL,
+      error TEXT,
+      attempts INTEGER,
+      failed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      resolved_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS dlq_user_idx ON job_dead_letter (user_id);
+    CREATE INDEX IF NOT EXISTS dlq_job_idx ON job_dead_letter (job_id);
+
     INSERT INTO users (id, name) VALUES ('user_local', 'Local User')
       ON CONFLICT (id) DO NOTHING;
     UPDATE applications SET user_id = 'user_local' WHERE user_id IS NULL;
