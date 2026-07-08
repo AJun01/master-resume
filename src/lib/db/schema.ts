@@ -199,6 +199,19 @@ export const emailEvents = pgTable(
   }),
 );
 
+/**
+ * Invite codes gating new-user registration (auth Phase 2). A code admits
+ * `usesLeft` sign-ups until it expires; redemption decrements atomically in
+ * the Auth.js signIn callback. Minted via `npm run invite:create`.
+ */
+export const invites = pgTable("invites", {
+  code: text("code").primaryKey(),
+  issuedBy: text("issued_by"),
+  usesLeft: integer("uses_left").notNull().default(1),
+  expiresAt: ts("expires_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: text("value"),

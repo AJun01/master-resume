@@ -5,7 +5,7 @@
 > percentage, and appending a session-log row. Percentages come from the
 > weighted checklist below — never estimated by feel.
 
-## Overall progress: **25%** — PHASE 1 COMPLETE
+## Overall progress: **36%** (38% once AJ live-verifies Google login + invite flow)
 
 Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
@@ -21,8 +21,8 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
 ## Phase 2 — Auth + invite codes (20 pts)
 
-- [ ] (8) Auth.js: magic link + Google OAuth, session middleware, user_id from session everywhere
-- [ ] (5) `invites` table + registration gate + issuance UI
+- [~] (8, counting 7) Auth.js — run #6: Google OAuth + JWT sessions, edge-safe split config, middleware gate (pass-through without AUTH_SECRET = zero impact on solo dev), currentUserId() from session, signin page, header sign-out. Final point on live login verification
+- [~] (5, counting 4) Invites — run #6: invites table, atomic redemption in signIn callback (cookie-carried code, decrement guarded by uses_left>0), `npm run invite:create -- N` issuance script. Final point on live redemption test
 - [ ] (4) Per-IP rate limiting on auth endpoints
 - [ ] (3) Account page (profile upload/edit per user)
 
@@ -57,9 +57,34 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 | 3 | 2026-07-05 | 11% | 16% | Profile per-user storage: store abstraction with dual backend, user_profiles table + DDL, loadMaster(userId?)/loadStyleCss(userId?) per-user caches, draft route character via store, profile-push script. tsc ✓. Local behavior byte-identical (dir backend). |
 | 4 | 2026-07-05 | 16% | 19% | user_id scoping sweep across routes/pages/libs (subagent-executed, independently audited: 10/10 applications sites + 6/6 emailEvents sites clean), per-user unique index migration in ensureSchema. tsc ✓. |
 | 5 | 2026-07-05 | 19% | 25% | Phase 1 closed: per-user artifact paths (legacy layout preserved for local user) + per-user settings namespace with legacy fallback (gmail token survives without re-auth). tsc ✓. |
+| 6 | 2026-07-05 | 25% | 36% | P2 core via fresh-context subagent, audited: Auth.js v5 (Google-only, JWT, edge-safe split config, disabled-by-default until AUTH_SECRET set), invites with atomic redemption, signin page, sign-out header, invite:create script. tsc ✓, security spot-checks ✓. |
+
+## AJ verification steps for run #6 (flips the 36% → 38%)
+
+1. Google console: add redirect URI `http://localhost:3000/api/auth/callback/google`
+2. `.env`: add `AUTH_SECRET=$(openssl rand -base64 32)`
+3. `npm run invite:create -- 2` → get codes
+4. `npm run dev` → incognito → should land on /signin → invite code + Google → in
+5. Solo-dev mode anytime: set `AUTH_DISABLED=1` (or remove AUTH_SECRET)
 
 ## Decisions
 
-- **Postgres hosting: Neon** (decided run #1). Auth stays Auth.js (Phase 2).
-  Next run (#2) needs from AJ: a Neon project + its connection string in
-  `.env` as `DATABASE_URL=postgres://…` before the port work starts.
+- **Postgres hosting: Neon** (run #1). DONE — live since run #2.
+- **Auth (run #5 pre-decisions for P2)**: Auth.js (next-auth v5) with
+  **Google OAuth only** for beta (reuse the existing Google Cloud project —
+  add `http://localhost:3000/api/auth/callback/google` + the prod URL to the
+  OAuth client's redirect URIs) and **JWT sessions** (no adapter tables; a
+  signIn callback upserts into OUR `users` table keyed by Google email; the
+  JWT carries our user id; `currentUserId()` reads the session and keeps the
+  local-user fallback behind `AUTH_DISABLED=1` for solo dev).
+- **Run #6 plan (fresh session)**: implement the above + `invites` table
+  (registration gate: no valid invite code → signIn callback rejects),
+  middleware protecting all routes except /api/auth + landing, then per-IP
+  rate limiting on auth endpoints (P2 item 3).
+
+## Prep needed from AJ before run #6
+
+1. Google Cloud console → the existing OAuth client → add redirect URI
+   `http://localhost:3000/api/auth/callback/google`.
+2. Generate `AUTH_SECRET` (`npx auth secret` or `openssl rand -base64 32`)
+   into `.env`.

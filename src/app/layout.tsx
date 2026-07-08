@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { NavLinks } from "@/components/NavLinks";
+import { auth, signOut } from "@/lib/auth";
+import { authEnabled } from "@/lib/auth/enabled";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -9,11 +11,12 @@ export const metadata: Metadata = {
     "Conservative AI resume micro-tuning with ATS/HR quality gates and application tracking",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const session = authEnabled() ? await auth() : null;
   return (
     <html lang="en">
       <body>
@@ -26,9 +29,28 @@ export default function RootLayout({
               </span>
             </Link>
             <NavLinks />
-            <span className="ml-auto font-mono text-[11px] text-muted">
-              conservative micro-tuning · baseline-verified
-            </span>
+            {session?.user?.email ? (
+              <span className="ml-auto flex items-center gap-3 font-mono text-[11px] text-muted">
+                <span>{session.user.email}</span>
+                <form
+                  action={async () => {
+                    "use server";
+                    await signOut({ redirectTo: "/signin" });
+                  }}
+                >
+                  <button
+                    type="submit"
+                    className="rounded border border-line px-2 py-0.5 hover:bg-canvas"
+                  >
+                    sign out
+                  </button>
+                </form>
+              </span>
+            ) : (
+              <span className="ml-auto font-mono text-[11px] text-muted">
+                conservative micro-tuning · baseline-verified
+              </span>
+            )}
           </header>
           <main>{children}</main>
         </div>

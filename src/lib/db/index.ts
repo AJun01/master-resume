@@ -198,6 +198,14 @@ async function ensureSchema(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS ee_app_idx ON email_events (application_id);
     CREATE INDEX IF NOT EXISTS ee_match_idx ON email_events (match_state);
 
+    CREATE TABLE IF NOT EXISTS invites (
+      code TEXT PRIMARY KEY,
+      issued_by TEXT,
+      uses_left INTEGER NOT NULL DEFAULT 1,
+      expires_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT,

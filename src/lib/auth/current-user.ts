@@ -1,14 +1,19 @@
 /**
- * Multi-tenant groundwork (roadmap Phase 1).
+ * Multi-tenant seam (roadmap Phase 2 — Auth.js shipped).
  *
- * Until Auth.js ships (Phase 2), the app runs as a single bootstrap user.
- * EVERY new code path that needs an owner must call `currentUserId()` instead
- * of hardcoding — when sessions arrive, this is the single seam that changes
- * (read the user from the session instead of returning the local constant).
+ * Auth disabled (no AUTH_SECRET): the app runs as the single bootstrap user,
+ * exactly as before. Auth enabled: the id comes from the Auth.js JWT session
+ * (our users.id, attached by the jwt/session callbacks in ./index.ts).
  */
+import { authEnabled } from "./enabled";
+import { auth } from "./index";
+
 export const LOCAL_USER_ID = "user_local";
 
 export async function currentUserId(): Promise<string> {
-  // Phase 2: derive from the Auth.js session; throw if unauthenticated.
-  return LOCAL_USER_ID;
+  if (!authEnabled()) return LOCAL_USER_ID;
+  const session = await auth();
+  const id = session?.user?.id;
+  if (!id) throw new Error("Unauthorized");
+  return id;
 }
