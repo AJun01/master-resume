@@ -29,6 +29,13 @@ export interface ProfileContent {
   cacheKey: string;
 }
 
+export interface ProfilePatch {
+  masterRaw?: string;
+  styleCss?: string;
+  characterMd?: string;
+  resumeHtml?: string;
+}
+
 const cache = new Map<string, ProfileContent>();
 
 function localDirAvailable(): boolean {
@@ -91,9 +98,14 @@ async function readDbRow(userId: string): Promise<ProfileContent> {
   };
 }
 
+/** True when this user's profile is backed by the local `profile/` directory. */
+export function usesLocalDir(userId: string): boolean {
+  return userId === LOCAL_USER_ID && localDirAvailable();
+}
+
 /** Resolve a user's profile content (see module doc for backend selection). */
 export async function getProfileContent(userId: string): Promise<ProfileContent> {
-  if (userId === LOCAL_USER_ID && localDirAvailable()) {
+  if (usesLocalDir(userId)) {
     const fresh = readLocalDir();
     const cached = cache.get(userId);
     if (cached && cached.cacheKey === fresh.cacheKey) return cached;
@@ -105,6 +117,44 @@ export async function getProfileContent(userId: string): Promise<ProfileContent>
   const content = await readDbRow(userId);
   cache.set(userId, content);
   return content;
+}
+
+/**
+ * Persist a partial profile update using the same backend rule as reads:
+ * local user with a `profile/` directory → write the patched files; everyone
+ * else → upsert their `user_profiles` row (only the provided fields).
+ *
+ * Deliberately does NOT validate masterRaw — validation lives in the API
+ * layer (single place, better error reporting). Callers must pass
+ * already-vetted content.
+ */
+export async function saveProfileContent(
+  userId: string,
+  patch: ProfilePatch,
+): Promise<void> {
+  if (usesLocalDir(userId)) {
+    const files: Array<[keyof ProfilePatch, string]> = [
+      ["masterRaw", "master.json"],
+      ["styleCss", "style.css"],
+      ["characterMd", "character.md"],
+      ["resumeHtml", "resume.html"],
+    ];
+    for (const [key, file] of files) {
+      const value = patch[key];
+      if (value !== undefined) fs.writeFileSync(profilePath(file), value, "utf8");
+    }
+  } else {
+    const set: Partial<typeof userProfiles.$inferInsert> = { updatedAt: new Date() };
+    if (patch.masterRaw !== undefined) set.master = JSON.parse(patch.masterRaw);
+    if (patch.styleCss !== undefined) set.styleCss = patch.styleCss;
+    if (patch.characterMd !== undefined) set.characterMd = patch.characterMd;
+    if (patch.resumeHtml !== undefined) set.resumeHtml = patch.resumeHtml;
+    await db
+      .insert(userProfiles)
+      .values({ userId, ...set })
+      .onConflictDoUpdate({ target: userProfiles.userId, set });
+  }
+  cache.delete(userId);
 }
 
 /** Upsert the local directory's content into a user's DB row. */
