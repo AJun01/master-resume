@@ -90,4 +90,6 @@ App data lives in Postgres (Neon, `DATABASE_URL`). The legacy `data/app.db` sqli
 
 ## Setup notes
 
+Set `ANTHROPIC_MOCK=1` to run the pipeline with canned outputs — no API key, no tokens, no network (the four model calls short-circuit; resolve/render/QA/DB/queue/billing still run for real). Used for free end-to-end smoke + load testing (`scripts/mock-pipeline-smoke.mts`).
+
 Requires `ANTHROPIC_API_KEY` in `.env` (Gmail vars optional until used — `GOOGLE_CLIENT_ID/SECRET`, redirect `http://localhost:3000/api/gmail/callback`). Never commit `.env`.

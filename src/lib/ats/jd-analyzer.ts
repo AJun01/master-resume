@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { callStructured } from "../claude/client";
+import { MOCK_USAGE, callStructured, mockEnabled } from "../claude/client";
 import {
   JD_ANALYZER_PROMPT_VERSION,
   JD_ANALYZER_SYSTEM,
@@ -29,6 +29,21 @@ export async function analyzeJd(jd: string): Promise<{
   promptVersion: string;
   usage: { input: number; output: number };
 }> {
+  if (mockEnabled()) {
+    // Empty must-have keywords → keyword coverage is trivially complete, so the
+    // canned baseline resume sails through the QA gate for a clean smoke run.
+    const analysis = jdAnalysisSchema.parse({
+      seniority: "mid",
+      role_archetype: "fullstack",
+      title_suggestion: "Software Engineer",
+      company_one_liner: "[mock] canned JD analysis (ANTHROPIC_MOCK=1)",
+    });
+    return {
+      analysis,
+      promptVersion: `${JD_ANALYZER_PROMPT_VERSION}+mock`,
+      usage: MOCK_USAGE.analyze,
+    };
+  }
   const { data, usage } = await callStructured({
     system: JD_ANALYZER_SYSTEM,
     user: buildJdAnalyzerUser(jd),

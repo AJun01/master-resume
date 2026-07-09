@@ -5,7 +5,7 @@
 > percentage, and appending a session-log row. Percentages come from the
 > weighted checklist below — never estimated by feel.
 
-## Overall progress: **74%** — PHASE 4 (billing) CODE-COMPLETE (85% once AJ live-verifies the queue+quotas + Stripe and the P2 login/invite; then only P5 deploy/load-test remains)
+## Overall progress: **77%** — P1–P4 CODE-COMPLETE + P5 mock mode done (88% once AJ live-verifies queue/quotas/Stripe + P2 login/invite; then P5 deploy + load-test, 12 pts, remain)
 
 Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
@@ -44,7 +44,7 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 ## Phase 5 — Deploy + load test (15 pts)
 
 - [ ] (5) Staging + prod deploy (Vercel/Fly + Neon/Supabase + S3), migrations, health, Sentry
-- [ ] (3) `ANTHROPIC_MOCK=1` mode (canned pipeline outputs)
+- [x] (3) `ANTHROPIC_MOCK=1` mode — run #12: the four model-backed steps (analyze/tailor/critic/fit) short-circuit to canned typed outputs with realistic canned token usage (so the ledger + quotas still accrue); needs no API key + no network. resolve/render/QA/DB/queue/billing all run for real — an empty canned tailor result makes `resolve` restore the full verified baseline. **Smoke-verified end-to-end** against the real master (`scripts/mock-pipeline-smoke.mts`): 14 bullets, ATS 100, QA passed, changeRatio 0. Unblocks free/safe live verification of the whole system + the load test.
 - [ ] (5) k6/Locust suite: 20 concurrent, duplicate-JD, mid-run disconnect, forced 429 — findings fixed
 - [ ] (2) Measured results recorded in production-roadmap.md §A, then proj9 bullets updated
 
@@ -61,6 +61,7 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 | 7 | 2026-07-05 | 36% | 40% | Auth-surface rate limiting: three-layer middleware (rate limit → solo-dev pass-through → session gate), matcher widened to cover /api/auth + /signin. tsc ✓, limiter behavior verified via compiled unit test. |
 | 8 | 2026-07-05 | 40% | 43% | Account page via subagent, audited (currentUserId scoping + masterSchema gate confirmed): profile editor UI, dual-backend saves, cache invalidation. tsc ✓. P2 code-complete. |
 | 9 | 2026-07-08 | 43% | 60% | P3 reliability core (items 1–4) code-complete: pg-boss v10 queue (`src/lib/queue/*`) + standalone `npm run worker`; tailor flow moved off the inline request onto enqueue→worker→reconnect-safe SSE tailing the `tailor_jobs` row; new `tailor_jobs` + `job_dead_letter` tables (schema + ensureSchema DDL); pipeline threads explicit `userId`; retry/backoff with a retryable-vs-terminal classifier; dead-letter routing + `/jobs` admin view + manual retry; content-hash idempotency dedupe. Fresh-context audit found+fixed a blocker (pg-boss requires a uuid job id) and a warning (fire-and-forget progress reporter → made the reporter awaited). tsc ✓, queue self-test 9/9 ✓. Held 3 pts pending AJ's live worker smoke test. |
+| 12 | 2026-07-08 | 74% | 77% | P5 `ANTHROPIC_MOCK=1` mode: the 4 model calls (analyze/tailor/critic/fit) return canned typed outputs + realistic canned token usage when `ANTHROPIC_MOCK=1` — no API key, no network — while resolve/render/QA/DB/queue/billing run for real (empty canned tailor → resolve restores the verified baseline). Smoke-verified end-to-end vs the real master (`scripts/mock-pipeline-smoke.mts`): 14 bullets, ATS 100, QA pass, changeRatio 0. Lets AJ verify the queue/quota/billing chain (and run the P5 load test) for free. tsc ✓. |
 | 11 | 2026-07-08 | 63% | 74% | P4 billing code-complete: `src/lib/billing/*` (env-gated Stripe, plan catalog, subscription mirror) + `subscriptions` table; checkout/webhook/portal routes + `/billing` pricing page; webhook signature-verified on the raw body and made public via an exact-match middleware passthrough; plan-based quotas (`resolveLimits`/`assertCanEnqueue`, gating both enqueue and manual retry) + a plan-independent hard token ceiling. Billing OFF by default = zero solo-dev impact. Fresh-context audit → ship, no blockers; fixed W1 (retry bypassed the quota gate) + W2 (cancel-at-period-end downgraded a still-paid user). tsc ✓, self-test 16/16 ✓. Held 4 P4 pts pending live Stripe + quota verification. |
 | 10 | 2026-07-08 | 60% | 63% | P3 finished (items 5–6): append-only `usage_ledger` + per-user monthly quotas (`queue/quota.ts`, enforced at enqueue → 429, limits default unlimited for solo dev), worker writes the ledger on completion, `/jobs` shows month-to-date usage; judge/critic calls batched concurrently (drift-free, held the token-merge for an eval run). Also fixed the pg `sslmode=require` deprecation warning via a shared `db/conn.ts` sanitizer (→ `no-verify`, matching the existing rejectUnauthorized:false). tsc ✓, queue self-test 13/13 ✓. Held 5 P3 pts total pending AJ's live worker+quota smoke test. |
 

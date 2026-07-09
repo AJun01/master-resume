@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { callStructured } from "../claude/client";
+import { MOCK_USAGE, callStructured, mockEnabled } from "../claude/client";
 import {
   FIT_CRITIC_PROMPT_VERSION,
   FIT_CRITIC_SYSTEM,
@@ -34,6 +34,19 @@ export async function scoreFit(
   args: { resumeText: string; jdText: string },
   opts?: { model?: string },
 ): Promise<FitResult> {
+  if (mockEnabled()) {
+    const evaluation = fitEvaluationSchema.parse({
+      jd_primary_focus: "[mock] canned JD focus (ANTHROPIC_MOCK=1)",
+      fit_score: 75,
+      leads_with_relevant: true,
+    });
+    return {
+      evaluation,
+      fitNormalized: evaluation.fit_score / 100,
+      promptVersion: `${FIT_CRITIC_PROMPT_VERSION}+mock`,
+      usage: MOCK_USAGE.fit,
+    };
+  }
   const { data, usage } = await callStructured({
     system: FIT_CRITIC_SYSTEM,
     user: buildFitUser(args),

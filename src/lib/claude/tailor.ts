@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { callStructured } from "./client";
+import { MOCK_USAGE, callStructured, mockEnabled } from "./client";
 import {
   TAILOR_PROMPT_VERSION_V2,
   TAILOR_SYSTEM,
@@ -93,6 +93,20 @@ export async function tailorResume(
   promptVersion: string;
   usage: { input: number; output: number };
 }> {
+  if (mockEnabled()) {
+    // An empty tailor result makes resolve() fall back to the full verified
+    // baseline (every bullet → its master text) — exactly the conservative
+    // default. So the mock run renders the real baseline resume, no model call.
+    const result = tailorResultSchema.parse({
+      overall_strategy:
+        "[MOCK] Baseline preserved — ANTHROPIC_MOCK=1, no model call.",
+    });
+    return {
+      result,
+      promptVersion: `${TAILOR_PROMPT_VERSION_V2}+mock`,
+      usage: MOCK_USAGE.tailor,
+    };
+  }
   const roleKey = archetypeToRole(analysis.role_archetype);
   const priorityHints =
     master.tailor_fields?.role_priority_defaults?.[roleKey] ?? [];

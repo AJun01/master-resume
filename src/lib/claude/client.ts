@@ -23,6 +23,30 @@ export function getClaude(): Anthropic {
 export const DEFAULT_MODEL =
   process.env.ANTHROPIC_MODEL || "claude-sonnet-4-20250514";
 
+/**
+ * Mock mode (roadmap P5): with ANTHROPIC_MOCK=1 the four model-backed pipeline
+ * steps (analyze / tailor / critic / fit) return canned outputs instead of
+ * calling Anthropic — no API key needed, no tokens spent. resolve/render/QA and
+ * every DB/queue/quota/billing path still run for real, so the whole system can
+ * be smoke-tested and load-tested end-to-end for free. See the per-step short
+ * circuits in ats/jd-analyzer, claude/tailor, ats/hiring-critic, ats/fit-critic.
+ */
+export function mockEnabled(): boolean {
+  return process.env.ANTHROPIC_MOCK === "1";
+}
+
+/**
+ * Canned token usage per mock call — realistic magnitudes so the usage ledger,
+ * per-user quotas, and the hard token ceiling still accrue and can be exercised
+ * under ANTHROPIC_MOCK (a mock run "costs" ~13K tokens even with critics off).
+ */
+export const MOCK_USAGE = {
+  analyze: { input: 1500, output: 400 },
+  tailor: { input: 8000, output: 3000 },
+  critic: { input: 2000, output: 500 },
+  fit: { input: 2000, output: 500 },
+} as const;
+
 /** Strip markdown fences and extract the outermost JSON object/array. */
 export function extractJson(text: string): string {
   let t = text.trim();

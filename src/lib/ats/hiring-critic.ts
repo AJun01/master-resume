@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { callStructured } from "../claude/client";
+import { MOCK_USAGE, callStructured, mockEnabled } from "../claude/client";
 import {
   HIRING_CRITIC_PROMPT_VERSION,
   HIRING_CRITIC_SYSTEM,
@@ -114,6 +114,33 @@ export async function scoreWithCritic(
   args: CriticUserArgs,
   opts?: { model?: string },
 ): Promise<CriticResult> {
+  if (mockEnabled()) {
+    // Canned mid-range rubric (~half of each category max) — a plausible,
+    // deterministic score so the objective/re-tailor logic has real numbers.
+    const cat = (max: number) => ({
+      score: Math.round(max / 2),
+      max,
+      evidence: "[mock] canned rubric evidence",
+    });
+    const evaluation: CriticEvaluation = {
+      scores: {
+        open_source: cat(CRITIC_CATEGORY_MAX.open_source),
+        self_projects: cat(CRITIC_CATEGORY_MAX.self_projects),
+        production: cat(CRITIC_CATEGORY_MAX.production),
+        technical_skills: cat(CRITIC_CATEGORY_MAX.technical_skills),
+      },
+      bonus_points: { total: 5, breakdown: "[mock]" },
+      deductions: { total: 0, reasons: "" },
+      key_strengths: ["[mock] canned strength"],
+      areas_for_improvement: ["[mock] canned improvement"],
+    };
+    return {
+      evaluation,
+      score: clampCriticScore(evaluation),
+      promptVersion: `${HIRING_CRITIC_PROMPT_VERSION}+mock`,
+      usage: MOCK_USAGE.critic,
+    };
+  }
   const { data, usage } = await callStructured({
     system: HIRING_CRITIC_SYSTEM,
     user: buildCriticUser(args),
