@@ -1,4 +1,3 @@
-import { promises as fs } from "node:fs";
 import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -8,6 +7,7 @@ import { jdAnalysisSchema, type JdAnalysis } from "@/lib/ats/jd-analyzer";
 import { judgeCoverage } from "@/lib/ats/coverage-judge";
 import { htmlToPlainText } from "@/lib/resume/html-text";
 import type { QaReport } from "@/lib/qa/types";
+import { readArtifactText } from "@/lib/storage/artifacts";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -70,7 +70,7 @@ export async function POST(
 
   let html: string;
   try {
-    html = await fs.readFile(version.htmlPath, "utf8");
+    html = await readArtifactText(version.htmlPath);
   } catch {
     return NextResponse.json(
       { error: `Saved resume file missing: ${version.htmlPath}` },

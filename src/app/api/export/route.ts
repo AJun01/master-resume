@@ -1,4 +1,3 @@
-import { promises as fs } from "node:fs";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -6,6 +5,7 @@ import { db } from "@/lib/db";
 import { resumeVersions } from "@/lib/db/schema";
 import { ownedResumeVersion } from "@/lib/db/scoped";
 import { htmlToPdf } from "@/lib/resume/pdf";
+import { readArtifactText, writeArtifact } from "@/lib/storage/artifacts";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -63,14 +63,14 @@ export async function POST(req: Request) {
   try {
     const sourceHtml = html?.trim()
       ? html
-      : await fs.readFile(rv.htmlPath, "utf8");
+      : await readArtifactText(rv.htmlPath);
 
     const { pdf, pageCount } = await htmlToPdf(sourceHtml);
     const pdfPath = rv.htmlPath.replace(/\.html$/, ".pdf");
-    await fs.writeFile(pdfPath, pdf);
+    await writeArtifact(pdfPath, pdf);
 
     // If HTML was edited, persist the edited copy too.
-    if (html?.trim()) await fs.writeFile(rv.htmlPath, html, "utf8");
+    if (html?.trim()) await writeArtifact(rv.htmlPath, html);
 
     await db
       .update(resumeVersions)

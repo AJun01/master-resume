@@ -1,4 +1,3 @@
-import { promises as fs } from "node:fs";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db";
 import {
@@ -17,6 +16,7 @@ import { renderResumeHtml, renderResumeText } from "../resume/render";
 import { runQaGate } from "../ats/validate";
 import { rewordDiffs, type WordDiff } from "../quality/diff-check";
 import { buildResumePaths } from "../resume/naming";
+import { writeArtifact } from "../storage/artifacts";
 import { estimateCostUSD } from "../claude/client";
 import { newId, normalize } from "../util/id";
 import type { QaReport } from "../qa/types";
@@ -410,22 +410,15 @@ export async function runTailorPipeline(
     roleTitle,
     version,
   });
-  await fs.mkdir(paths.dir, { recursive: true });
+  // Storage seam (hardening §2): local fs by default; S3 when
+  // ARTIFACT_S3_BUCKET is set, so a separate web instance can read these.
   await Promise.all([
-    fs.writeFile(paths.html, html, "utf8"),
-    fs.writeFile(paths.txt, txt, "utf8"),
-    fs.writeFile(paths.jdTxt, input.jdText, "utf8"),
-    fs.writeFile(
-      paths.tailorResultJson,
-      JSON.stringify(tailor, null, 2),
-      "utf8",
-    ),
-    fs.writeFile(
-      paths.jdAnalysisJson,
-      JSON.stringify(analysis, null, 2),
-      "utf8",
-    ),
-    fs.writeFile(paths.qaReportJson, JSON.stringify(qa, null, 2), "utf8"),
+    writeArtifact(paths.html, html),
+    writeArtifact(paths.txt, txt),
+    writeArtifact(paths.jdTxt, input.jdText),
+    writeArtifact(paths.tailorResultJson, JSON.stringify(tailor, null, 2)),
+    writeArtifact(paths.jdAnalysisJson, JSON.stringify(analysis, null, 2)),
+    writeArtifact(paths.qaReportJson, JSON.stringify(qa, null, 2)),
   ]);
 
   // ---- Resume version row ----

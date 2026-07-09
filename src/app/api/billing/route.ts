@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentUserId } from "@/lib/auth/current-user";
 import {
-  CREDITS_PER_RUN,
+  CREDITS_MAX_PER_RUN,
   getBalance,
   hasEnough,
   listLedger,
@@ -22,7 +22,7 @@ export async function GET() {
       // Solo dev / billing off: unlimited, nothing to show or buy.
       return NextResponse.json({
         billingEnabled: false,
-        creditsPerRun: CREDITS_PER_RUN,
+        creditsPerRun: CREDITS_MAX_PER_RUN,
         canAfford: true,
       });
     }
@@ -40,8 +40,8 @@ export async function GET() {
     return NextResponse.json({
       billingEnabled: true,
       balance,
-      creditsPerRun: CREDITS_PER_RUN,
-      canAfford: hasEnough(balance.available, CREDITS_PER_RUN),
+      creditsPerRun: CREDITS_MAX_PER_RUN,
+      canAfford: hasEnough(balance.available, CREDITS_MAX_PER_RUN),
       packs,
       ledger: ledger.map((l) => ({
         id: l.id,

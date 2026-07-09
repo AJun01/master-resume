@@ -1,9 +1,9 @@
-import { promises as fs } from "node:fs";
 import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { resumeVersions } from "../db/schema";
 import { htmlToPlainText } from "./html-text";
 import { lintResumeHtml } from "./html-lint";
+import { writeArtifact } from "../storage/artifacts";
 
 export interface SaveResumeHtmlResult {
   htmlPath: string;
@@ -39,11 +39,11 @@ export async function saveResumeHtml(
     );
   }
 
-  await fs.writeFile(rv.htmlPath, trimmed, "utf8");
+  await writeArtifact(rv.htmlPath, trimmed);
 
   let txtPath: string | null = rv.txtPath;
   if (rv.txtPath) {
-    await fs.writeFile(rv.txtPath, htmlToPlainText(trimmed), "utf8");
+    await writeArtifact(rv.txtPath, htmlToPlainText(trimmed));
   }
 
   const pdfCleared = Boolean(rv.pdfPath);

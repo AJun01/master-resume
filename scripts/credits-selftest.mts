@@ -28,6 +28,8 @@ if (withDb && !process.env.STRIPE_SECRET_KEY) {
 const {
   availableFrom,
   hasEnough,
+  creditsForRun,
+  CREDITS_PER_RUN,
   reserve,
   settle,
   release,
@@ -48,6 +50,15 @@ assert.equal(hasEnough(0, 1), false);
 assert.equal(hasEnough(-1, 1), false);
 assert.equal(hasEnough(0, 0), true); // zero-cost runs always afford
 ok("hasEnough boundary conditions (incl. cost 0)");
+
+// Variable pricing (hardening §3): unit 0 = flat; otherwise ceil, min 1.
+assert.equal(creditsForRun(0.37, 0), CREDITS_PER_RUN);
+assert.equal(creditsForRun(99, 0), CREDITS_PER_RUN);
+assert.equal(creditsForRun(0.37, 0.1), 4); // ceil(3.7)
+assert.equal(creditsForRun(0.3, 0.1), 3); // exact
+assert.equal(creditsForRun(0, 0.1), 1); // even a ~free run costs 1
+assert.equal(creditsForRun(0.001, 0.1), 1);
+ok("creditsForRun: flat when unit=0, ceil(cost/unit) min 1 otherwise");
 
 // ---- optional live ledger walk ----
 if (!withDb) {
@@ -98,6 +109,16 @@ try {
   assert.equal(b3.held, 0);
   assert.equal(b3.settled, b2.settled);
   ok("reserve→release drops the hold without charging");
+
+  // Settle is capped at the reserved amount (variable-pricing safety).
+  const jobD = `selftest-job-d-${Date.now()}`;
+  await reserve(uid, jobD, 1);
+  const beforeCap = await getBalance(uid);
+  await settle(jobD, 5); // actual "cost" exceeds the hold → charge only 1
+  const afterCap = await getBalance(uid);
+  assert.equal(afterCap.settled, beforeCap.settled - 1);
+  assert.equal(afterCap.held, 0);
+  ok("settle charges min(actual, reserved) — never past the hold");
 
   // Broke user is refused, and the failed reserve leaves no hold behind.
   await assert.rejects(

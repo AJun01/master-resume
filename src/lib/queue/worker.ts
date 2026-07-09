@@ -20,7 +20,7 @@ import {
   saveProgress,
 } from "./jobs";
 import { recordUsage } from "./quota";
-import { release, settle } from "../billing/credits";
+import { creditsForRun, release, settle } from "../billing/credits";
 import type { TailorJobData, TailorJobInput, TailorJobResult } from "./types";
 
 /**
@@ -131,11 +131,14 @@ async function runOne(jobId: string): Promise<void> {
     };
     await markCompleted(jobId, jobResult);
     // Settle the credit reservation into a permanent debit (idempotent per
-    // jobId — a duplicated completion can't double-charge). Best-effort like
-    // the ledger write: a hiccup must not fail a done job; the leftover hold
-    // is visible on /billing and safe (it holds, never overcharges).
+    // jobId — a duplicated completion can't double-charge). Variable pricing
+    // (hardening §3): the charge is the run's REAL cost (creditsForRun; flat
+    // unless CREDIT_UNIT_USD is set) and the reserved difference is released
+    // with the hold. Best-effort like the ledger write: a hiccup must not
+    // fail a done job; the leftover hold is visible on /billing and safe
+    // (it holds, never overcharges).
     try {
-      await settle(jobId);
+      await settle(jobId, creditsForRun(result.costUSD));
     } catch (e) {
       console.warn(`[worker] ${jobId} credit settle failed (hold kept):`, e);
     }

@@ -19,6 +19,8 @@ import {
 } from "../src/lib/queue/quota.ts";
 import { sanitizeSslMode } from "../src/lib/db/conn.ts";
 import { packById, packForPriceId } from "../src/lib/billing/packs.ts";
+import { localRateLimitOk } from "../src/lib/auth/rate-limit.ts";
+import { artifactKey } from "../src/lib/storage/artifacts.ts";
 
 let n = 0;
 const ok = (label: string) => {
@@ -151,5 +153,32 @@ assert.equal(packById(null), undefined);
 assert.equal(packForPriceId(null), undefined);
 assert.equal(packForPriceId("price_not_configured"), undefined);
 ok("packById + packForPriceId guard unknowns");
+
+// ---- local rate limiter (per-instance fallback) ----
+{
+  const ip = `test-ip-${Date.now()}`;
+  for (let i = 0; i < 20; i++) {
+    assert.equal(localRateLimitOk(ip), true, `attempt ${i + 1} should pass`);
+  }
+  assert.equal(localRateLimitOk(ip), false, "21st attempt should be blocked");
+  assert.equal(localRateLimitOk(`${ip}-other`), true, "other IP unaffected");
+}
+ok("local rate limiter: 20 allowed, 21st blocked, per-IP isolation");
+
+// ---- artifact key mapping (S3 seam) ----
+assert.equal(
+  artifactKey("/srv/app/output/resumes/2026-07/2026-07-09/x/Resume.html"),
+  "resumes/2026-07/2026-07-09/x/Resume.html",
+);
+assert.equal(
+  artifactKey("C:\\app\\output\\resumes\\a\\b.pdf"),
+  "resumes/a/b.pdf",
+);
+// Same key regardless of each instance's cwd — that's the whole point.
+assert.equal(
+  artifactKey("/home/alice/proj/output/resumes/a/r.txt"),
+  artifactKey("/var/task/output/resumes/a/r.txt"),
+);
+ok("artifactKey: stable key = path tail under output/, cwd-independent");
 
 console.log(`\nqueue self-test: ${n} groups passed ✓`);

@@ -7,11 +7,11 @@
 
 ## Overall progress: **77%** — P1–P4 CODE-COMPLETE + P5 mock mode done (88% once AJ live-verifies queue/quotas/Stripe + P2 login/invite; then P5 deploy + load-test, 12 pts, remain)
 
-> ✅ Run #14 finished the prepaid-credit migration (§0); AJ verified the
-> `--db` ledger walk ✓ (Stripe live-checkout + queue live-smoke still pending →
-> P3/P4 held points stay held). Run #15 closed hardening **§1 entirely** and
-> **§2 all but two** (S3 artifacts + shared rate-limit store). Remaining
-> unweighted pre-beta work: §2 those two + §3; weighted: P5 deploy + load test.
+> ✅ Hardening status after run #16: **§0 §1 §2 DONE, §3 done except per-user
+> queue fairness** (the one remaining unweighted pre-beta item). Weighted work
+> remaining: P5 deploy + load test (10 pts) and the held live-verification
+> points (P2 login/invite, P3 queue smoke, P4 Stripe checkout). Run #16 added
+> a dep: run `npm install` (@aws-sdk/client-s3).
 
 Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
@@ -66,9 +66,10 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 > deploy: connection-pool limits, statelessness across instances, and billing
 > correctness. Sequencing: **0 first (tree is red)** → 1 & 2 in parallel → 3.
 > None of this changes solo-dev behavior (all guards are default-off).
-> Update run #15: §0, §1 DONE; §2 done except S3 artifacts + shared rate-limit
-> store. Next dev run: §2 S3 artifacts (the >1-instance correctness blocker),
-> then §3.
+> Update run #16: §0–§2 DONE; §3 done except per-user queue fairness (needs a
+> design pass — pg-boss has no native per-user group concurrency; candidates:
+> per-user singleton re-enqueue, or a claim-based dispatcher). Next dev run:
+> that, or start P5 deploy.
 
 ### 0. Finish the credit-model migration — DONE run #14 (tree green)
 
@@ -128,11 +129,14 @@ The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
 
 ### 2. Statelessness across instances (stateless AWS)
 
-- [ ] **Artifacts → object storage (S3).** The worker writes
-  `output/resumes/…` to local disk; a different web instance can't read it for
-  PDF export. This is a correctness blocker for >1 instance, not a P5 nicety —
-  write in the worker, read in the web tier via S3 keys (schema already carries
-  paths). Promotes the P5 "S3" item to pre-beta.
+- [x] **Artifacts → object storage (S3).** `src/lib/storage/artifacts.ts`
+  seam: `ARTIFACT_S3_BUCKET` unset (default) → local fs, byte-identical;
+  set → S3 (or R2/MinIO via `ARTIFACT_S3_ENDPOINT`; creds from standard AWS
+  env). All 3 write sites (pipeline, save-version, PDF export) + 4 read sites
+  (preview, editor GET, rescore, export) rerouted. DB keeps its path strings;
+  the S3 key is the path tail under `output/` (cwd-independent, unit-tested).
+  New dep `@aws-sdk/client-s3` (lazy-imported; only touched when enabled). —
+  run #16
 - [x] **Per-job abort, not process-global.** `client.ts` `activeSignal` →
   `AsyncLocalStorage`: the worker wraps each job in
   `runWithAbortSignal(signal, …)` so every model call sees only its own job's
@@ -146,9 +150,12 @@ The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
   unique per jobId (`recordUsage` → conflict no-op; DDL dedupes pre-fix rows
   before creating the index). (Credits already idempotent via `settle`.) —
   run #15
-- [ ] **Shared rate-limit store.** The `globalThis` Map limiter is per-instance
-  → real limit becomes N×. Move to Redis/Upstash (or a DB/edge limiter) before
-  multiple instances.
+- [x] **Shared rate-limit store.** When `UPSTASH_REDIS_REST_URL/TOKEN` are
+  set, the auth-surface window lives in Redis via Upstash's REST API (plain
+  fetch → edge-safe, no SDK): INCR + EXPIRE on a per-IP/per-window key, 2s
+  timeout, automatic fallback to the per-instance Map on store errors (fail
+  open across instances, still capped within each). Default (unset) = the
+  original local limiter, now unit-tested (20 pass / 21st blocked). — run #16
 - [x] **SSE on serverless.** One connection is now BOUNDED
   (`QUEUE_SSE_MAX_MS`, default 55s; 0 = unbounded for long-lived containers):
   the stream closes cleanly and the EventSource reconnects with the same
@@ -159,12 +166,19 @@ The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
 
 ### 3. Pay-per-use correctness & fairness
 
-- [ ] **Settlement basis.** Decide flat `CREDITS_PER_RUN` vs **variable settle =
-  f(actual tokens)** from `usage_ledger` — "按使用付费" implies variable; reserve a
-  max estimate, settle the real cost, release the difference.
-- [ ] **Atomic reserve.** The optimistic place-hold-then-check can let two
-  concurrent enqueues both pass negative-check. Make reserve atomic (wallet row
-  `SELECT … FOR UPDATE`, or a balance CHECK) before multi-worker concurrency.
+- [x] **Settlement basis: variable, flat by default.** `CREDIT_UNIT_USD` set →
+  a run settles at `creditsForRun(actualCostUsd)` = ceil(cost/unit), min 1;
+  reserve holds `CREDITS_MAX_PER_RUN` (the max estimate; defaults to
+  `CREDITS_PER_RUN` = flat pricing unchanged) and the difference is released
+  with the hold at settle. Settle is CAPPED at the reserved amount (the 402
+  gate promised no more) — over-cap runs log a warning to raise the estimate.
+  Preflight/UI check against the reservation amount. Pure math + cap
+  unit-tested. — run #16
+- [x] **Atomic reserve.** `reserve()` now runs place-hold-then-check inside a
+  transaction holding `pg_advisory_xact_lock(hashtext(userId))` — concurrent
+  enqueues for one user serialize across instances/workers, so two can't both
+  pass the balance check; an insufficient balance throws and the hold rolls
+  back with the transaction. Cross-user reserves stay parallel. — run #16
 - [ ] **Per-user fairness in the queue.** Replace global `concurrency=1` with a
   pg-boss per-user singleton key (per-user serial, cross-user parallel) + raise
   worker concurrency — depends on #2 (per-job abort + idempotent writes).
@@ -173,6 +187,7 @@ The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
 
 | # | Date | Start % | End % | Did |
 |---|---|---|---|---|
+| 16 | 2026-07-09 | 77% | 77% | Hardening §2 finished + §3 mostly: **S3 artifact seam** (`storage/artifacts.ts`, `ARTIFACT_S3_BUCKET` gated, R2/MinIO via endpoint override, 3 write + 4 read sites rerouted, cwd-independent keys, new dep `@aws-sdk/client-s3` → `npm install`); **shared rate limit** (Upstash REST fixed window, edge-safe fetch, local-Map fallback + unit test); **atomic reserve** (per-user `pg_advisory_xact_lock` around hold+check, rollback on insufficient); **variable settle** (`CREDIT_UNIT_USD` → ceil(cost/unit) min 1, reserve `CREDITS_MAX_PER_RUN`, settle capped at the hold; flat default unchanged). §3 remaining: per-user queue fairness. tsc ✓, queue self-test 17/17 ✓, credits self-test 3 pure groups ✓ (+ settle-cap step added to the `--db` walk). % unchanged (unweighted hardening). |
 | 15 | 2026-07-09 | 77% | 77% | AJ verified run #14's `--db` ledger walk ✓ (Stripe/queue live checks still pending → held points unchanged). Hardening §1 DONE: role-aware pools (`PROCESS_ROLE=worker`, web max 3 + idle/connect timeouts, worker max 5 + `DATABASE_URL_DIRECT`), web pg-boss send-only (`supervise/schedule:false`, max 2, `migrate:false` under `DB_AUTO_MIGRATE=0`), `ensureSchema` skipped on the web tier under the same flag (worker always migrates). §2 mostly DONE: per-job abort via AsyncLocalStorage (`runWithAbortSignal`); idempotent writes keyed by jobId (worker skips redelivered completed jobs; `resume_versions.job_id` unique + upsert; `usage_ledger` unique per jobId with pre-index dedupe); SSE bounded (`QUEUE_SSE_MAX_MS` 55s default, clean close + auto-reconnect, client resets its give-up counter on any message, initial `status` event for queued jobs). Remaining §2: S3 artifacts, shared rate-limit store. Solo-dev behavior unchanged throughout (all knobs default to today's behavior). tsc ✓, queue self-test 15/15 ✓, credits self-test ✓. |
 | 14 | 2026-07-09 | 77% | 77% | Hardening §0 DONE — credit-model migration finished, tree green. `enqueueTailor`/`retryJob` gate with jobId-keyed `assertCanEnqueue` + release-on-failure; worker settles on completion, releases on terminal-fail/cancel/DLQ (retryable keeps the hold — same jobId re-runs); queued-job cancel releases its hold. Deleted `billing/subscription.ts`/`plans.ts`/portal route; `/api/billing` + `/api/jobs` now serve credit balance; checkout → one-time `mode:"payment"` packs; webhook → idempotent `grantPurchase` per session (server-set metadata); `/billing` rebuilt (balance/packs/ledger); tailor page canAfford preflight + 402 top-up banner; routes map InsufficientCreditsError → 402. New `scripts/credits-selftest.mts` (pure ✓; `--db` ledger walk for AJ). queue-selftest re-pointed plans→packs (15/15 ✓). CLAUDE.md updated. tsc ✓. % unchanged (§0 is unweighted hardening); P4 held points now verify against the credit flow. |
 | 1 | 2026-07-05 | 0% | 5% | Tracker created. P1 groundwork: `users` table + local-user bootstrap in ensureSchema (idempotent), `user_id` on applications/email_events + backfill (32/88 rows), `currentUserId()` seam in `src/lib/auth/current-user.ts`, new inserts tagged (pipeline + gmail sync ×2). tsc ✓, migration verified on live DB. |
@@ -228,6 +243,21 @@ Known beta limitations (revisit later): a job in retry-backoff still shows
 (single-user race window — P5 can add a unique partial index); worker
 concurrency is 1 by design (the pipeline's abort signal is process-global).
 
+## AJ verification steps for run #16 — S3/limits/credits hardening
+
+1. `npm install` (adds `@aws-sdk/client-s3`).
+2. Everything defaults off — a normal tailor run + preview + PDF export should
+   behave exactly as before (artifacts on local disk).
+3. Credits walk (extended): `npx tsx scripts/credits-selftest.mts --db` —
+   now 9 groups incl. the settle-cap step.
+4. Optional S3 dry-run (needs an AWS/R2 bucket): set `ARTIFACT_S3_BUCKET` (+
+   `AWS_REGION`/creds, or `ARTIFACT_S3_ENDPOINT` for R2/MinIO) in `.env` for
+   BOTH `npm run dev` and `npm run worker` → tailor → preview/export should
+   read from the bucket (local `output/` stays empty for that run).
+5. Optional shared limiter: set `UPSTASH_REDIS_REST_URL/TOKEN` → hammer
+   `/signin` 21× from one IP → 429; the count survives a dev-server restart
+   (proof it's not the in-memory Map).
+
 ## AJ verification steps for run #15 — hardening §1/§2 (quick)
 
 Everything defaults to today's behavior; the quickest confidence check:
@@ -272,6 +302,20 @@ Billing stays OFF (and the app unchanged) until you set Stripe env. To verify:
 
 ## Decisions
 
+- **Artifact storage: path-derived S3 keys, not a schema change** (run #16).
+  The DB keeps its absolute path strings; the S3 key is the stable tail under
+  `output/` — identical across instances regardless of cwd, zero migration,
+  and the fs backend stays byte-identical for solo dev. `writeArtifact`/
+  `readArtifactText` are the only artifact I/O primitives now; don't add raw
+  `fs` calls for artifacts.
+- **Settle cap = the reservation** (run #16). Under variable pricing a run
+  charges min(actual, reserved): the 402 gate promised the user the hold was
+  the worst case, so an under-estimated `CREDITS_MAX_PER_RUN` is the
+  operator's loss (logged), never a surprise negative balance.
+- **Atomic reserve via advisory lock, not a wallet row** (run #16). Balance is
+  derived (SUM of ledger − holds), so there's no natural row to `FOR UPDATE`;
+  `pg_advisory_xact_lock(hashtext(userId))` serializes per-user reserves with
+  no schema change and transaction-scoped cleanup.
 - **Process roles via `PROCESS_ROLE=worker`** (run #15). One env flag, set by
   `scripts/worker.mts` before any import, drives pool sizing, direct-vs-pooled
   URL choice, pg-boss supervision, and migration ownership. Deployment recipe:

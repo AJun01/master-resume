@@ -1,8 +1,8 @@
-import { promises as fs } from "node:fs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ownedResumeVersion } from "@/lib/db/scoped";
 import { saveResumeHtml } from "@/lib/resume/save-version";
+import { readArtifactText } from "@/lib/storage/artifacts";
 
 export const runtime = "nodejs";
 
@@ -21,7 +21,7 @@ export async function GET(
   }
   const rv = owned.version;
   try {
-    const html = await fs.readFile(rv.htmlPath, "utf8");
+    const html = await readArtifactText(rv.htmlPath);
     return NextResponse.json({
       id: rv.id,
       applicationId: rv.applicationId,

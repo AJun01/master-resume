@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { readArtifactText } from "@/lib/storage/artifacts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
@@ -71,7 +71,7 @@ export default async function ApplicationDetail({
   let previewHtml = "";
   if (latest) {
     try {
-      previewHtml = await fs.readFile(latest.htmlPath, "utf8");
+      previewHtml = await readArtifactText(latest.htmlPath);
     } catch {
       previewHtml = "";
     }

@@ -21,13 +21,18 @@ import { clientIp, rateLimitOk } from "@/lib/auth/rate-limit";
  */
 const sessionGate = NextAuth(authConfig).auth;
 
-export default function middleware(req: NextRequest, event: NextFetchEvent) {
+export default async function middleware(
+  req: NextRequest,
+  event: NextFetchEvent,
+) {
   const { pathname } = req.nextUrl;
 
   // Layer 1: rate-limit the auth surface, then let it through (Auth.js
   // handles these routes itself; the sign-in page must stay reachable).
+  // Async since hardening §2: the window may live in a shared Redis store
+  // (UPSTASH_REDIS_REST_*) so multiple instances enforce ONE limit.
   if (pathname.startsWith("/api/auth") || pathname === "/signin") {
-    if (!rateLimitOk(clientIp(req.headers))) {
+    if (!(await rateLimitOk(clientIp(req.headers)))) {
       return new NextResponse("Too many requests — try again later.", {
         status: 429,
       });
