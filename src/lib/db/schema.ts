@@ -323,26 +323,56 @@ export const usageLedger = pgTable(
 );
 
 /**
- * Stripe subscription mirror (roadmap P4). One row per user, upserted by the
- * Stripe webhook. `plan` + `status` drive plan-based quotas; the Stripe ids let
- * us open the billing portal and reconcile. Absence of a row = the default plan.
+ * Prepaid credit ledger (roadmap P4, credit model). Append-only, signed:
+ * `signup_grant`/`purchase`/`adjustment` add credits, `debit` spends them
+ * (one per completed run). Settled balance = SUM(credits). Idempotency:
+ * a `debit` is unique per jobId (a retry can't double-charge) and a `purchase`
+ * is unique per Stripe session id (a re-delivered webhook can't double-grant).
  */
-export const subscriptions = pgTable("subscriptions", {
-  userId: text("user_id").primaryKey(),
-  stripeCustomerId: text("stripe_customer_id"),
-  stripeSubscriptionId: text("stripe_subscription_id"),
-  /** plan id from billing/plans.ts (free | pro | …). */
-  plan: text("plan").notNull().default("free"),
-  /** active | trialing | past_due | canceled | incomplete | none */
-  status: text("status").notNull().default("none"),
-  currentPeriodEnd: ts("current_period_end"),
-  createdAt: ts("created_at").notNull().defaultNow(),
-  updatedAt: ts("updated_at").notNull().defaultNow(),
-});
+export const creditLedger = pgTable(
+  "credit_ledger",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    /** signup_grant | purchase | debit | adjustment */
+    kind: text("kind").notNull(),
+    /** signed credit delta (+grant/purchase, -debit). */
+    credits: integer("credits").notNull(),
+    /** for debit rows — the run that spent the credits (unique). */
+    jobId: text("job_id"),
+    /** for purchase rows — the Stripe Checkout session (unique). */
+    stripeSessionId: text("stripe_session_id"),
+    note: text("note"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    userIdx: index("cl_user_idx").on(t.userId),
+    jobUnique: uniqueIndex("cl_job_debit_unique").on(t.jobId),
+    sessionUnique: uniqueIndex("cl_session_unique").on(t.stripeSessionId),
+  }),
+);
+
+/**
+ * Active credit reservations (roadmap P4). A hold is placed at enqueue and
+ * either settled into a `debit` on completion or released on failure/cancel.
+ * Available balance = settled ledger − active holds. Keyed by jobId so the
+ * whole reserve→settle/release cycle is idempotent across pg-boss retries.
+ */
+export const creditHolds = pgTable(
+  "credit_holds",
+  {
+    jobId: text("job_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    credits: integer("credits").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => ({ userIdx: index("ch_user_idx").on(t.userId) }),
+);
 
 export type User = typeof users.$inferSelect;
 export type UsageLedgerRow = typeof usageLedger.$inferSelect;
-export type SubscriptionRow = typeof subscriptions.$inferSelect;
+export type CreditLedgerRow = typeof creditLedger.$inferSelect;
+export type CreditHoldRow = typeof creditHolds.$inferSelect;
 export type TailorJob = typeof tailorJobs.$inferSelect;
 export type NewTailorJob = typeof tailorJobs.$inferInsert;
 export type JobDeadLetterRow = typeof jobDeadLetter.$inferSelect;

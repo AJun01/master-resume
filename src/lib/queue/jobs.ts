@@ -14,6 +14,7 @@ import {
 } from "./config";
 import { computeIdempotencyKey, masterVersionHash } from "./idempotency";
 import { assertCanEnqueue } from "../billing/enforce";
+import { release } from "../billing/credits";
 import type {
   TailorJobData,
   TailorJobInput,

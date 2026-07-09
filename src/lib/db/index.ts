@@ -262,16 +262,29 @@ async function ensureSchema(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS ul_user_created_idx ON usage_ledger (user_id, created_at);
 
-    CREATE TABLE IF NOT EXISTS subscriptions (
-      user_id TEXT PRIMARY KEY,
-      stripe_customer_id TEXT,
-      stripe_subscription_id TEXT,
-      plan TEXT NOT NULL DEFAULT 'free',
-      status TEXT NOT NULL DEFAULT 'none',
-      current_period_end TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    CREATE TABLE IF NOT EXISTS credit_ledger (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      credits INTEGER NOT NULL,
+      job_id TEXT,
+      stripe_session_id TEXT,
+      note TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS cl_user_idx ON credit_ledger (user_id);
+    -- NULLs are distinct in Postgres unique indexes, so grants/purchases (NULL
+    -- job_id) and debits/grants (NULL session) coexist; only a real id is unique.
+    CREATE UNIQUE INDEX IF NOT EXISTS cl_job_debit_unique ON credit_ledger (job_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS cl_session_unique ON credit_ledger (stripe_session_id);
+
+    CREATE TABLE IF NOT EXISTS credit_holds (
+      job_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      credits INTEGER NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS ch_user_idx ON credit_holds (user_id);
 
     INSERT INTO users (id, name) VALUES ('user_local', 'Local User')
       ON CONFLICT (id) DO NOTHING;
