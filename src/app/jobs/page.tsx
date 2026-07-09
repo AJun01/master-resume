@@ -23,6 +23,17 @@ interface DeadLetterRow {
   failedAt: string;
 }
 
+interface Usage {
+  runs: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+interface Limits {
+  runs: number;
+  costUsd: number;
+}
+
 const BADGE: Record<string, string> = {
   queued: "bg-canvas text-muted",
   active: "bg-accent/10 text-accent",
@@ -35,6 +46,8 @@ const BADGE: Record<string, string> = {
 export default function JobsPage() {
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [dead, setDead] = useState<DeadLetterRow[]>([]);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [limits, setLimits] = useState<Limits | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
 
@@ -45,6 +58,8 @@ export default function JobsPage() {
       if (!res.ok) throw new Error(data.error || "Failed to load jobs");
       setJobs(data.jobs ?? []);
       setDead(data.deadLetters ?? []);
+      setUsage(data.usage ?? null);
+      setLimits(data.limits ?? null);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load jobs");
@@ -82,6 +97,22 @@ export default function JobsPage() {
         Every queued tailor run and its outcome. Failed and dead-lettered jobs
         can be retried here — a fresh run is enqueued from the same input.
       </p>
+
+      {usage && (
+        <div className="mt-4 rounded-md border border-line bg-surface px-4 py-3 text-xs text-muted">
+          <span className="font-medium text-ink">This month:</span>{" "}
+          {usage.runs} run{usage.runs === 1 ? "" : "s"}
+          {limits && limits.runs > 0 ? ` / ${limits.runs}` : ""} · est. $
+          {usage.costUsd.toFixed(2)}
+          {limits && limits.costUsd > 0
+            ? ` / $${limits.costUsd.toFixed(2)}`
+            : ""}{" "}
+          · {(usage.inputTokens + usage.outputTokens).toLocaleString()} tokens
+          {limits && limits.runs === 0 && limits.costUsd === 0
+            ? " · no quota set"
+            : ""}
+        </div>
+      )}
 
       {error && (
         <div className="mt-4 rounded border-l-2 border-danger bg-danger/5 px-3 py-2 text-sm text-danger">

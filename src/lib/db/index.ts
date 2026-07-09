@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
+import { pgConnectionString } from "./conn";
 
 /**
  * Postgres (Neon) connection shared across the app. Schema is applied
@@ -19,22 +20,10 @@ let _db: DrizzleDb | null = null;
 let _pool: Pool | null = null;
 let _ready: Promise<void> | null = null;
 
-function connectionString(): string {
-  const url = process.env.DATABASE_URL;
-  if (!url || url.startsWith("file:")) {
-    throw new Error(
-      "DATABASE_URL must be a postgres:// connection string (Neon). " +
-        "The sqlite era ended with roadmap Phase 1 — see docs/production-roadmap.md. " +
-        "Old data migrates via `npm run db:migrate-data`.",
-    );
-  }
-  return url;
-}
-
 function initDb(): DrizzleDb {
   if (_db) return _db;
   _pool = new Pool({
-    connectionString: connectionString(),
+    connectionString: pgConnectionString(),
     // Neon serverless: keep the pool modest; each Next.js dev worker gets one.
     max: 5,
     ssl: { rejectUnauthorized: false },
@@ -257,6 +246,32 @@ async function ensureSchema(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS dlq_user_idx ON job_dead_letter (user_id);
     CREATE INDEX IF NOT EXISTS dlq_job_idx ON job_dead_letter (job_id);
+
+    CREATE TABLE IF NOT EXISTS usage_ledger (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      job_id TEXT,
+      application_id TEXT,
+      resume_version_id TEXT,
+      model TEXT,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cost_usd REAL NOT NULL DEFAULT 0,
+      attempts INTEGER,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS ul_user_created_idx ON usage_ledger (user_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      user_id TEXT PRIMARY KEY,
+      stripe_customer_id TEXT,
+      stripe_subscription_id TEXT,
+      plan TEXT NOT NULL DEFAULT 'free',
+      status TEXT NOT NULL DEFAULT 'none',
+      current_period_end TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
 
     INSERT INTO users (id, name) VALUES ('user_local', 'Local User')
       ON CONFLICT (id) DO NOTHING;

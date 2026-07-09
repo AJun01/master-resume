@@ -35,6 +35,10 @@ export default function middleware(req: NextRequest, event: NextFetchEvent) {
     return NextResponse.next();
   }
 
+  // Stripe webhook authenticates via its signature (not a session), and is
+  // called by Stripe's servers — it must stay public even when auth is on.
+  if (pathname === "/api/billing/webhook") return NextResponse.next();
+
   // Layer 2: solo-dev pass-through.
   if (!authEnabled()) return NextResponse.next();
 

@@ -92,6 +92,8 @@ export interface TailorPipelineResult {
   diffs: WordDiff[];
   paths: { dir: string; html: string; pdf: string; txt: string };
   costUSD: number;
+  /** total model token spend for the whole run (all passes + critics). */
+  usage: { input: number; output: number };
   /** hiring-rubric critic result for the chosen attempt (null if disabled/failed). */
   critic: CriticResult | null;
   /** fit critic (JD-emphasis alignment) for the chosen attempt (null if off/failed). */
@@ -208,8 +210,14 @@ export async function runTailorPipeline(
 
   // ---- Critics (objective function) + bounded truth-guarded re-tailor ----
   await report("refine");
-  let critic = await scoreCriticSafe(attempt.txt);
-  let fit = await scoreFitSafe(attempt.txt, input.jdText);
+  // Batch the two independent judges (roadmap P3 item 6): the rubric critic and
+  // the JD-fit critic take the same resume text and don't depend on each other,
+  // so dispatch them concurrently. Drift-free by construction — identical
+  // prompts and calls, only issued in parallel — so it needs no eval re-check.
+  let [critic, fit] = await Promise.all([
+    scoreCriticSafe(attempt.txt),
+    scoreFitSafe(attempt.txt, input.jdText),
+  ]);
   if (critic) totalUsage = addUsage(totalUsage, critic.usage);
   if (fit) totalUsage = addUsage(totalUsage, fit.usage);
   let objective = combinedObjective(
@@ -261,8 +269,10 @@ export async function runTailorPipeline(
     };
     const attempt2 = await runAttempt(master, input.jdText, analysis, feedback);
     totalUsage = addUsage(totalUsage, attempt2.usage);
-    const critic2 = await scoreCriticSafe(attempt2.txt);
-    const fit2 = await scoreFitSafe(attempt2.txt, input.jdText);
+    const [critic2, fit2] = await Promise.all([
+      scoreCriticSafe(attempt2.txt),
+      scoreFitSafe(attempt2.txt, input.jdText),
+    ]);
     if (critic2) totalUsage = addUsage(totalUsage, critic2.usage);
     if (fit2) totalUsage = addUsage(totalUsage, fit2.usage);
     const objective2 = combinedObjective(
@@ -455,6 +465,7 @@ export async function runTailorPipeline(
     diffs,
     paths: { dir: paths.dir, html: paths.html, pdf: paths.pdf, txt: paths.txt },
     costUSD,
+    usage: totalUsage,
     critic,
     fit,
     objective,

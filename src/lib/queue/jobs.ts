@@ -13,6 +13,7 @@ import {
   TAILOR_QUEUE,
 } from "./config";
 import { computeIdempotencyKey, masterVersionHash } from "./idempotency";
+import { assertCanEnqueue } from "../billing/enforce";
 import type {
   TailorJobData,
   TailorJobInput,
@@ -61,6 +62,10 @@ export async function enqueueTailor(
     .limit(1);
 
   if (dupe) return { jobId: dupe.id, deduped: true };
+
+  // A genuinely new run is gated by plan quota + the hard token ceiling; a
+  // deduped hit above is free. Throws QuotaExceededError → 429 at the route.
+  await assertCanEnqueue(userId);
 
   // The row id doubles as the pg-boss job id, which pg-boss v10 casts to uuid —
   // so it MUST be a real UUID, not the app's readable newId() prefix scheme.
@@ -296,6 +301,10 @@ export async function retryJob(
   const row = await getJob(userId, jobId);
   if (!row) return null;
   if (row.status !== "failed" && row.status !== "dead") return null;
+
+  // A manual retry runs the full (token-spending) pipeline again, so it's gated
+  // by the same plan quota + hard ceiling as a fresh enqueue.
+  await assertCanEnqueue(userId);
 
   const newJobId = randomUUID(); // pg-boss job id must be a uuid (see enqueueTailor)
   await db.insert(tailorJobs).values({

@@ -295,7 +295,54 @@ export type ResumeVersion = typeof resumeVersions.$inferSelect;
 export type JdAnalysisRow = typeof jdAnalyses.$inferSelect;
 export type StatusEvent = typeof statusEvents.$inferSelect;
 export type EmailEvent = typeof emailEvents.$inferSelect;
+/**
+ * Per-call/per-run cost ledger (roadmap P3 item 5). One row per completed
+ * tailor run aggregates that run's model token spend; per-user quotas sum this
+ * over the current period. Kept append-only so it doubles as a billing source
+ * of truth (roadmap P4). Never deleted with a job — usage is historical fact.
+ */
+export const usageLedger = pgTable(
+  "usage_ledger",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    jobId: text("job_id"),
+    applicationId: text("application_id"),
+    resumeVersionId: text("resume_version_id"),
+    model: text("model"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    costUsd: real("cost_usd").notNull().default(0),
+    /** tailor passes run for this ledger row (1 = no re-tailor). */
+    attempts: integer("attempts"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    userPeriodIdx: index("ul_user_created_idx").on(t.userId, t.createdAt),
+  }),
+);
+
+/**
+ * Stripe subscription mirror (roadmap P4). One row per user, upserted by the
+ * Stripe webhook. `plan` + `status` drive plan-based quotas; the Stripe ids let
+ * us open the billing portal and reconcile. Absence of a row = the default plan.
+ */
+export const subscriptions = pgTable("subscriptions", {
+  userId: text("user_id").primaryKey(),
+  stripeCustomerId: text("stripe_customer_id"),
+  stripeSubscriptionId: text("stripe_subscription_id"),
+  /** plan id from billing/plans.ts (free | pro | …). */
+  plan: text("plan").notNull().default("free"),
+  /** active | trialing | past_due | canceled | incomplete | none */
+  status: text("status").notNull().default("none"),
+  currentPeriodEnd: ts("current_period_end"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
 export type User = typeof users.$inferSelect;
+export type UsageLedgerRow = typeof usageLedger.$inferSelect;
+export type SubscriptionRow = typeof subscriptions.$inferSelect;
 export type TailorJob = typeof tailorJobs.$inferSelect;
 export type NewTailorJob = typeof tailorJobs.$inferInsert;
 export type JobDeadLetterRow = typeof jobDeadLetter.$inferSelect;

@@ -23,6 +23,7 @@ export async function POST(
     return NextResponse.json(res);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Retry failed";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    const status = e instanceof Error && e.name === "QuotaExceededError" ? 429 : 500;
+    return NextResponse.json({ error: msg }, { status });
   }
 }

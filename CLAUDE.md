@@ -47,6 +47,7 @@ QA findings use `src/lib/qa/types.ts` — severities `blocker | warning | info`.
 - **googleapis** — Gmail OAuth + read-only polling (`src/lib/gmail/`).
 - **puppeteer** — text-based PDF generation from SSOT HTML.
 - **pg-boss** (Postgres job queue, roadmap P3) — `src/lib/queue/`. `POST /api/tailor` no longer runs the pipeline inline; it **enqueues** and returns `{jobId, deduped}`. The standalone `npm run worker` process consumes jobs and runs `runTailorPipeline(input, onProgress, userId)` (userId is now explicit — the worker has no request/session). The `tailor_jobs` row is the authoritative job state; `GET /api/tailor/stream?jobId` is a reconnect-safe SSE that tails it. pg-boss owns retry/backoff/dead-letter; `src/lib/queue/config.ts` holds the knobs + the retryable-vs-terminal error classifier. Run `npm run dev` and `npm run worker` together in dev.
+- **stripe** (billing, roadmap P4) — `src/lib/billing/*`, **server-only**, OFF unless `STRIPE_SECRET_KEY` is set (billing off → everyone on the unlimited `local` plan). `plans.ts` is the client-safe catalog. `enqueueTailor`/`retryJob` call `billing/enforce.assertCanEnqueue` = plan quota (`resolveLimits`) + a plan-independent `USER_MONTHLY_TOKEN_CEILING`. **Entitlement is set only from Stripe's price id inside the signature-verified `/api/billing/webhook`** (raw body; the sole public billing route via an exact-match middleware passthrough) — never from client input.
 
 ## Data model (`src/lib/db/schema.ts`)
 
@@ -58,6 +59,8 @@ QA findings use `src/lib/qa/types.ts` — severities `blocker | warning | info`.
 - `settings` — key/value (e.g. Gmail tokens).
 - `tailorJobs` — one row per queued tailor run (roadmap P3): `status` (queued/active/completed/failed/dead/cancelled), `input` snapshot, live `progress`, `result`, `idempotencyKey`, `attempts`, `cancelRequested`. Its `id` is also the pg-boss job id + SSE stream key (a uuid).
 - `jobDeadLetter` — retry-exhausted jobs, surfaced in the `/jobs` admin view with manual retry.
+- `usageLedger` — append-only per-run token/cost log (roadmap P3). The worker writes one row per completed run; `src/lib/queue/quota.ts` sums the current month for per-user quotas (`USER_MONTHLY_RUN_LIMIT` / `USER_MONTHLY_COST_LIMIT_USD`, both default 0 = unlimited) enforced at enqueue (→ HTTP 429). It's also the source of truth P4 billing reads from.
+- `subscriptions` — one row per user, upserted by the Stripe webhook (roadmap P4): `plan`, `status`, Stripe customer/subscription ids. Absent row = default plan. `plan` is only ever set from Stripe's verified price id.
 
 Status constants live in the client-safe `src/lib/applications/status-meta.ts` (re-exported from schema). Use those — don't hardcode status strings.
 

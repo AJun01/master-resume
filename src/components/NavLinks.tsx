@@ -9,6 +9,7 @@ const navItems = [
   { href: "/applications", label: "Applications" },
   { href: "/emails", label: "Emails" },
   { href: "/jobs", label: "Jobs" },
+  { href: "/billing", label: "Billing" },
   { href: "/account", label: "Account" },
 ];
 

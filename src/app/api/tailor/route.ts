@@ -47,7 +47,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ jobId, deduped });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Failed to enqueue tailor job";
-    const status = /unauthorized/i.test(msg) ? 401 : 500;
+    const name = e instanceof Error ? e.name : "";
+    const status =
+      name === "QuotaExceededError"
+        ? 429
+        : /unauthorized/i.test(msg)
+          ? 401
+          : 500;
     return NextResponse.json({ error: msg }, { status });
   }
 }

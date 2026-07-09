@@ -1,4 +1,5 @@
 import PgBoss from "pg-boss";
+import { pgConnectionString } from "../db/conn";
 import {
   JOB_EXPIRE_SEC,
   RETRY_BACKOFF,
@@ -21,22 +22,12 @@ import {
 let _boss: PgBoss | null = null;
 let _starting: Promise<PgBoss> | null = null;
 
-function connectionString(): string {
-  const url = process.env.DATABASE_URL;
-  if (!url || url.startsWith("file:")) {
-    throw new Error(
-      "DATABASE_URL must be a postgres:// connection string for the job queue (pg-boss).",
-    );
-  }
-  return url;
-}
-
 export async function getBoss(): Promise<PgBoss> {
   if (_boss) return _boss;
   if (_starting) return _starting;
   _starting = (async () => {
     const boss = new PgBoss({
-      connectionString: connectionString(),
+      connectionString: pgConnectionString(),
       // Neon requires TLS; match the app pool (db/index.ts).
       ssl: { rejectUnauthorized: false },
       // Keep pg-boss's pool small — it runs alongside the app's own pg Pool.

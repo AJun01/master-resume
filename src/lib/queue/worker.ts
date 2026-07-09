@@ -19,6 +19,7 @@ import {
   recordFailure,
   saveProgress,
 } from "./jobs";
+import { recordUsage } from "./quota";
 import type { TailorJobData, TailorJobInput, TailorJobResult } from "./types";
 
 /**
@@ -116,6 +117,22 @@ async function runOne(jobId: string): Promise<void> {
       suggestionsCount: result.suggestions.length,
     };
     await markCompleted(jobId, jobResult);
+    // Append the run's token spend to the cost ledger (feeds per-user quotas +
+    // future billing). Best-effort: a ledger hiccup must not fail a done job.
+    try {
+      await recordUsage({
+        userId: row.userId,
+        jobId,
+        applicationId: result.applicationId,
+        resumeVersionId: result.resumeVersionId,
+        inputTokens: result.usage.input,
+        outputTokens: result.usage.output,
+        costUsd: result.costUSD,
+        attempts: result.attempts,
+      });
+    } catch (e) {
+      console.warn(`[worker] ${jobId} usage-ledger write failed (ignored):`, e);
+    }
     console.log(
       `[worker] ${jobId} completed — ${jobResult.company} / ${jobResult.roleTitle} v${jobResult.version} (ATS ${jobResult.atsScore}, $${jobResult.costUSD.toFixed(3)})`,
     );
