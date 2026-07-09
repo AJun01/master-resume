@@ -141,18 +141,23 @@ export interface RecordUsageInput {
   model?: string;
 }
 
-/** Append one run's token spend to the ledger (called after a run completes). */
+/** Append one run's token spend to the ledger (called after a run completes).
+ * Idempotent per jobId (hardening §2): a redelivered completion no-ops instead
+ * of double-counting usage against quotas/billing. */
 export async function recordUsage(u: RecordUsageInput): Promise<void> {
-  await db.insert(usageLedger).values({
-    id: newId("use"),
-    userId: u.userId,
-    jobId: u.jobId,
-    applicationId: u.applicationId,
-    resumeVersionId: u.resumeVersionId,
-    model: u.model ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-20250514",
-    inputTokens: u.inputTokens,
-    outputTokens: u.outputTokens,
-    costUsd: u.costUsd,
-    attempts: u.attempts,
-  });
+  await db
+    .insert(usageLedger)
+    .values({
+      id: newId("use"),
+      userId: u.userId,
+      jobId: u.jobId,
+      applicationId: u.applicationId,
+      resumeVersionId: u.resumeVersionId,
+      model: u.model ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-20250514",
+      inputTokens: u.inputTokens,
+      outputTokens: u.outputTokens,
+      costUsd: u.costUsd,
+      attempts: u.attempts,
+    })
+    .onConflictDoNothing({ target: usageLedger.jobId });
 }

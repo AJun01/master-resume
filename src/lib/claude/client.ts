@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import path from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
 let client: Anthropic | null = null;
@@ -68,14 +69,27 @@ export function extractJson(text: string): string {
 }
 
 /**
- * Abort signal for the CURRENT tailor run (single-user app: at most one run
- * at a time, enforced by the /api/tailor lock). When the browser disconnects
- * or the user cancels, every in-flight and subsequent Claude call in that run
- * aborts instead of silently burning tokens in the background.
+ * PER-JOB abort signal (pre-beta hardening §2). The old process-global
+ * `activeSignal` capped the worker at one job: any abort killed every run in
+ * the process. The signal now rides an AsyncLocalStorage context — the worker
+ * wraps each job in `runWithAbortSignal(signal, …)` and every model call in
+ * that async subtree (and only that subtree) sees its own signal, which makes
+ * worker concurrency > 1 safe. When the user cancels, in-flight and subsequent
+ * Claude calls in that job abort instead of silently burning tokens.
  */
-let activeSignal: AbortSignal | null = null;
-export function setActiveAbortSignal(signal: AbortSignal | null): void {
-  activeSignal = signal;
+const abortStore = new AsyncLocalStorage<AbortSignal>();
+
+/** Run `fn` with `signal` as the ambient abort signal for its async subtree. */
+export function runWithAbortSignal<T>(
+  signal: AbortSignal,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return abortStore.run(signal, fn);
+}
+
+/** The ambient signal for the current async context (null outside a job). */
+function activeAbortSignal(): AbortSignal | null {
+  return abortStore.getStore() ?? null;
 }
 
 interface CallOptions<S extends z.ZodTypeAny> {
@@ -129,7 +143,8 @@ export async function callStructured<S extends z.ZodTypeAny>(
     // NOTE: `temperature` is intentionally omitted. Newer Claude models
     // (e.g. claude-opus-4-8) deprecate it and reject the request if sent.
     // The `opts.temperature` field is kept for callers but not forwarded.
-    if (activeSignal?.aborted) {
+    const signal = activeAbortSignal();
+    if (signal?.aborted) {
       throw new Error("Run aborted by client — skipping remaining model calls.");
     }
     // System prompts are stable per call type → always cache-eligible (blocks
@@ -171,7 +186,7 @@ export async function callStructured<S extends z.ZodTypeAny>(
         ],
         messages: [{ role: "user", content }],
       },
-      { signal: activeSignal ?? undefined, timeout: 600_000 },
+      { signal: signal ?? undefined, timeout: 600_000 },
     );
     const resp = await msgStream.finalMessage();
 

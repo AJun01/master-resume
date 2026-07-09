@@ -83,8 +83,11 @@ export default function TailorPage() {
         } catch {
           return;
         }
+        // Any server message proves the stream is healthy. The stream is now
+        // BOUNDED (~55s, hardening §2) and reconnects are routine, so only
+        // consecutive silent failures should count toward giving up.
+        errCount.current = 0;
         if (evt.type === "progress") {
-          errCount.current = 0;
           setActiveStep((evt.index as number) - 1);
           setLiveLabel(typeof evt.label === "string" ? evt.label : null);
         } else if (evt.type === "done") {

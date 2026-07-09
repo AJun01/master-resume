@@ -144,10 +144,14 @@ export const resumeVersions = pgTable(
     attempts: integer("attempts"),
     /** the version the user confirmed to actually send. */
     isFinal: boolean("is_final").notNull().default(false),
+    /** the queue job that produced this version — unique, so a pg-boss
+     * redelivery upserts instead of duplicating (hardening §2). */
+    jobId: text("job_id"),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => ({
     appIdx: index("rv_app_idx").on(t.applicationId),
+    jobUnique: uniqueIndex("rv_job_unique").on(t.jobId),
   }),
 );
 
@@ -319,6 +323,9 @@ export const usageLedger = pgTable(
   },
   (t) => ({
     userPeriodIdx: index("ul_user_created_idx").on(t.userId, t.createdAt),
+    /** one ledger row per job — a redelivered completion can't double-count
+     * usage (hardening §2). NULL job_id (legacy/manual) rows never conflict. */
+    jobUnique: uniqueIndex("ul_job_unique").on(t.jobId),
   }),
 );
 

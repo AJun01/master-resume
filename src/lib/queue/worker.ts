@@ -1,6 +1,6 @@
 import type PgBoss from "pg-boss";
 import { runTailorPipeline } from "../tailor/pipeline";
-import { setActiveAbortSignal } from "../claude/client";
+import { runWithAbortSignal } from "../claude/client";
 import {
   TAILOR_DLQ,
   TAILOR_QUEUE,
@@ -62,6 +62,13 @@ async function runOne(jobId: string): Promise<void> {
     console.warn(`[worker] job ${jobId} has no row — skipping`);
     return;
   }
+  // Idempotency guard (hardening §2): pg-boss can redeliver a job it already
+  // ran (expiry mid-ack, crash after completion). A completed row means the
+  // work — and the charge — already happened; never re-run the pipeline.
+  if (row.status === "completed") {
+    console.warn(`[worker] job ${jobId} already completed — skipping redelivery`);
+    return;
+  }
   if (row.cancelRequested) {
     await markCancelled(jobId);
     await release(jobId).catch(() => {}); // cancelled before start — no charge
@@ -70,35 +77,39 @@ async function runOne(jobId: string): Promise<void> {
 
   await markActive(jobId);
   const input = row.input as TailorJobInput;
+  // Per-job abort (hardening §2): the signal is scoped to THIS job's async
+  // subtree via runWithAbortSignal, so concurrent jobs can't abort each other.
   const controller = new AbortController();
-  setActiveAbortSignal(controller.signal);
 
   try {
-    const result = await runTailorPipeline(
-      input,
-      async (p) => {
-        // Best-effort progress persistence — a transient DB hiccup must not
-        // fail an otherwise-healthy run, so swallow write/read errors here.
-        try {
-          await saveProgress(jobId, p);
-        } catch (e) {
-          console.warn(`[worker] ${jobId} progress write failed (ignored):`, e);
-        }
-        // Cooperative cancel: checked between pipeline stages. Abort in-flight
-        // model calls too so we stop billing immediately. Only a confirmed
-        // cancel throws (this reporter is awaited by the pipeline).
-        let cancelled = false;
-        try {
-          cancelled = await isCancelRequested(jobId);
-        } catch {
-          /* treat an unknown cancel state as "not cancelled" */
-        }
-        if (cancelled) {
-          controller.abort();
-          throw new Error("Job cancelled by user");
-        }
-      },
-      row.userId,
+    const result = await runWithAbortSignal(controller.signal, () =>
+      runTailorPipeline(
+        input,
+        async (p) => {
+          // Best-effort progress persistence — a transient DB hiccup must not
+          // fail an otherwise-healthy run, so swallow write/read errors here.
+          try {
+            await saveProgress(jobId, p);
+          } catch (e) {
+            console.warn(`[worker] ${jobId} progress write failed (ignored):`, e);
+          }
+          // Cooperative cancel: checked between pipeline stages. Abort in-flight
+          // model calls too so we stop billing immediately. Only a confirmed
+          // cancel throws (this reporter is awaited by the pipeline).
+          let cancelled = false;
+          try {
+            cancelled = await isCancelRequested(jobId);
+          } catch {
+            /* treat an unknown cancel state as "not cancelled" */
+          }
+          if (cancelled) {
+            controller.abort();
+            throw new Error("Job cancelled by user");
+          }
+        },
+        row.userId,
+        jobId,
+      ),
     );
 
     const jobResult: TailorJobResult = {
@@ -166,7 +177,5 @@ async function runOne(jobId: string): Promise<void> {
     await markFailed(jobId, msg);
     await release(jobId).catch(() => {}); // terminal failure — no charge
     console.error(`[worker] ${jobId} terminal failure (no retry): ${msg}`);
-  } finally {
-    setActiveAbortSignal(null);
   }
 }

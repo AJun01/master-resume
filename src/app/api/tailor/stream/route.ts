@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentUserId } from "@/lib/auth/current-user";
 import { getJob } from "@/lib/queue/jobs";
-import { SSE_POLL_MS } from "@/lib/queue/config";
+import { SSE_MAX_MS, SSE_POLL_MS } from "@/lib/queue/config";
 import type { TailorJobResult, TailorProgress } from "@/lib/queue/types";
 
 export const runtime = "nodejs";
@@ -110,10 +110,24 @@ export async function GET(req: Request) {
         finish();
         return;
       }
+      // Guarantee at least one real event per connection: a still-queued job
+      // has no progress yet, and with bounded streams (hardening §2) the client
+      // treats any message — including this — as proof the reconnect is healthy.
+      if (!initial.progress) {
+        send({ type: "status", status: initial.status });
+      }
 
       let sincePing = 0;
+      const startedAt = Date.now();
       while (!closed) {
         if (req.signal.aborted) {
+          finish();
+          return;
+        }
+        // Bounded stream (hardening §2): close cleanly before a serverless
+        // platform kills the response; the EventSource reconnects with the
+        // same jobId and resumes from the row snapshot. 0 = unbounded.
+        if (SSE_MAX_MS > 0 && Date.now() - startedAt >= SSE_MAX_MS) {
           finish();
           return;
         }

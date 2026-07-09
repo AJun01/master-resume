@@ -1,7 +1,13 @@
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
-import { pgConnectionString } from "./conn";
+import {
+  appPoolMax,
+  pgConnectionString,
+  poolConnectTimeoutMs,
+  poolIdleTimeoutMs,
+  shouldRunMigrations,
+} from "./conn";
 
 /**
  * Postgres (Neon) connection shared across the app. Schema is applied
@@ -24,16 +30,24 @@ function initDb(): DrizzleDb {
   if (_db) return _db;
   _pool = new Pool({
     connectionString: pgConnectionString(),
-    // Neon serverless: keep the pool modest; each Next.js dev worker gets one.
-    max: 5,
+    // Pre-beta hardening §1: LOW per-instance pool (web default 3, worker 5 —
+    // see conn.ts). Serverless multiplies instances, so point the web tier's
+    // DATABASE_URL at Neon's pooled (-pooler) endpoint in deployments.
+    max: appPoolMax(),
+    idleTimeoutMillis: poolIdleTimeoutMs(),
+    connectionTimeoutMillis: poolConnectTimeoutMs(),
     ssl: { rejectUnauthorized: false },
   });
-  // Kick off idempotent schema creation once per process.
+  // Idempotent schema creation once per process — unless this tier opted out
+  // (`DB_AUTO_MIGRATE=0` on serverless web: the worker/deploy step owns DDL,
+  // so cold starts never race migrations). Solo dev default: unchanged.
   const pool = _pool;
-  _ready = ensureSchema(pool).catch((e) => {
-    console.error("[db] ensureSchema failed:", e);
-    throw e;
-  });
+  _ready = shouldRunMigrations()
+    ? ensureSchema(pool).catch((e) => {
+        console.error("[db] ensureSchema failed:", e);
+        throw e;
+      })
+    : Promise.resolve();
   // Gate every query behind schema readiness so a cold boot's first query
   // can never race table creation (sqlite's synchronous boot made this free;
   // Postgres needs the explicit latch).
@@ -154,6 +168,9 @@ async function ensureSchema(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS rv_app_idx ON resume_versions (application_id);
+    -- Hardening §2: one resume version per queue job (redelivery upserts).
+    ALTER TABLE resume_versions ADD COLUMN IF NOT EXISTS job_id TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS rv_job_unique ON resume_versions (job_id);
 
     CREATE TABLE IF NOT EXISTS status_events (
       id TEXT PRIMARY KEY,
@@ -261,6 +278,11 @@ async function ensureSchema(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS ul_user_created_idx ON usage_ledger (user_id, created_at);
+    -- Hardening §2: one usage row per job. Dedupe first (a pre-fix pg-boss
+    -- double-completion could have double-counted) so the index can't fail.
+    DELETE FROM usage_ledger a USING usage_ledger b
+      WHERE a.job_id = b.job_id AND a.job_id IS NOT NULL AND a.ctid > b.ctid;
+    CREATE UNIQUE INDEX IF NOT EXISTS ul_job_unique ON usage_ledger (job_id);
 
     CREATE TABLE IF NOT EXISTS credit_ledger (
       id TEXT PRIMARY KEY,

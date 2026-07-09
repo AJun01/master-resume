@@ -179,6 +179,9 @@ export async function runTailorPipeline(
   input: TailorPipelineInput,
   onProgress?: ProgressFn,
   userId?: string,
+  /** Queue job id — makes the resume-version write idempotent per job
+   * (hardening §2): a pg-boss redelivery upserts instead of duplicating. */
+  jobId?: string,
 ): Promise<TailorPipelineResult> {
   const report = makeReporter(onProgress);
   // The queue worker runs outside any request, so it passes the job's owner
@@ -426,9 +429,11 @@ export async function runTailorPipeline(
   ]);
 
   // ---- Resume version row ----
-  const resumeVersionId = newId("rv");
-  await db.insert(resumeVersions).values({
-    id: resumeVersionId,
+  // Keyed by jobId when run from the queue (hardening §2): a pg-boss
+  // redelivery that somehow re-runs the pipeline UPDATES the same row (fresh
+  // artifacts/paths) instead of inserting a duplicate version.
+  let resumeVersionId = newId("rv");
+  const rvValues = {
     applicationId,
     version,
     dirPath: paths.dir,
@@ -449,7 +454,21 @@ export async function runTailorPipeline(
     suggestions,
     attempts,
     isFinal: false,
-  });
+  };
+  if (jobId) {
+    await db
+      .insert(resumeVersions)
+      .values({ id: resumeVersionId, jobId, ...rvValues })
+      .onConflictDoUpdate({ target: resumeVersions.jobId, set: rvValues });
+    const [rv] = await db
+      .select({ id: resumeVersions.id })
+      .from(resumeVersions)
+      .where(eq(resumeVersions.jobId, jobId))
+      .limit(1);
+    resumeVersionId = rv?.id ?? resumeVersionId;
+  } else {
+    await db.insert(resumeVersions).values({ id: resumeVersionId, ...rvValues });
+  }
 
   return {
     applicationId,

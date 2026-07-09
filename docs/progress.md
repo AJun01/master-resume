@@ -7,10 +7,11 @@
 
 ## Overall progress: **77%** — P1–P4 CODE-COMPLETE + P5 mock mode done (88% once AJ live-verifies queue/quotas/Stripe + P2 login/invite; then P5 deploy + load-test, 12 pts, remain)
 
-> ✅ Run #14 finished the prepaid-credit migration (hardening §0): **tree is
-> green again** (tsc ✓, queue self-test 15/15 ✓, credits self-test ✓). P4 is now
-> credit-model end-to-end. Hardening §1–§3 remain (deploy-blocking, unweighted).
-> P4's held points still await live Stripe verification (see run #14 steps).
+> ✅ Run #14 finished the prepaid-credit migration (§0); AJ verified the
+> `--db` ledger walk ✓ (Stripe live-checkout + queue live-smoke still pending →
+> P3/P4 held points stay held). Run #15 closed hardening **§1 entirely** and
+> **§2 all but two** (S3 artifacts + shared rate-limit store). Remaining
+> unweighted pre-beta work: §2 those two + §3; weighted: P5 deploy + load test.
 
 Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
@@ -65,7 +66,9 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 > deploy: connection-pool limits, statelessness across instances, and billing
 > correctness. Sequencing: **0 first (tree is red)** → 1 & 2 in parallel → 3.
 > None of this changes solo-dev behavior (all guards are default-off).
-> Update run #14: §0 is DONE — the next dev run starts on §1 & §2.
+> Update run #15: §0, §1 DONE; §2 done except S3 artifacts + shared rate-limit
+> store. Next dev run: §2 S3 artifacts (the >1-instance correctness blocker),
+> then §3.
 
 ### 0. Finish the credit-model migration — DONE run #14 (tree green)
 
@@ -104,19 +107,24 @@ The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
   (sandbox has no Neon network). `queue-selftest` re-pointed from plans →
   packs (15/15 ✓). — run #14
 
-### 1. DB pool / connection limits (deploy)
+### 1. DB pool / connection limits (deploy) — DONE run #15
 
-- [ ] Web (serverless) uses Neon's **pooled** (`-pooler`, PgBouncer) connection
-  string with a LOW `max` (1–3) + `idleTimeoutMillis`/`connectionTimeoutMillis`;
-  the long-lived worker keeps its own small direct pool. (Today: one
-  `Pool({max:5})`, direct endpoint.)
-- [ ] **pg-boss must not run a supervised instance in the serverless web tier.**
-  `getBoss()` is called by the enqueue/cancel routes → on Lambda that starts
-  maintenance timers + a pool per cold instance. Start the web-side boss
-  **send-only** (`supervise:false, schedule:false, migrate:false`); only the
-  worker runs the full supervised instance + owns migrations.
-- [ ] Run schema/`ensureSchema` + pg-boss migration ONCE (worker boot or a
-  deploy step), not racing on every serverless cold start.
+- [x] Role-aware pools (`db/conn.ts`): `PROCESS_ROLE=worker` set by
+  `scripts/worker.mts` before any db import; web pool `DB_POOL_MAX` default 3
+  + `idleTimeoutMillis`/`connectionTimeoutMillis` (30s/10s, env-tunable),
+  worker `DB_POOL_MAX_WORKER` default 5 and prefers `DATABASE_URL_DIRECT`
+  when set (deploy: point web `DATABASE_URL` at the `-pooler` endpoint). —
+  run #15
+- [x] Web-side pg-boss is now **send-only**: `supervise:false, schedule:false`
+  always (no maintenance timers per serverless instance), pool max 2 (worker
+  4), `migrate:false` when `DB_AUTO_MIGRATE=0`. The worker runs the full
+  supervised instance and always owns migrations. Solo dev unchanged (web
+  migrate stays on by default so `npm run dev` alone still bootstraps). —
+  run #15
+- [x] `ensureSchema` gated by `shouldRunMigrations()`: web tier skips ALL DDL
+  when `DB_AUTO_MIGRATE=0` (readiness latch resolves immediately); the worker
+  always runs it at boot. One migration owner per deployment, no cold-start
+  races. — run #15
 
 ### 2. Statelessness across instances (stateless AWS)
 
@@ -125,19 +133,29 @@ The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
   PDF export. This is a correctness blocker for >1 instance, not a P5 nicety —
   write in the worker, read in the web tier via S3 keys (schema already carries
   paths). Promotes the P5 "S3" item to pre-beta.
-- [ ] **Per-job abort, not process-global.** Replace `client.ts` `activeSignal`
-  with a `Map<jobId, AbortController>`; unblocks worker concurrency > 1.
-- [ ] **Idempotent pipeline writes keyed by jobId** — upsert the `resumeVersion`
-  and make `usage_ledger` unique per jobId so a pg-boss retry is a no-op, not a
-  duplicate version/charge. (Credits already idempotent via `settle`.)
+- [x] **Per-job abort, not process-global.** `client.ts` `activeSignal` →
+  `AsyncLocalStorage`: the worker wraps each job in
+  `runWithAbortSignal(signal, …)` so every model call sees only its own job's
+  signal (no signature threading through the pipeline). Unblocks worker
+  concurrency > 1 (still gated on §3 per-user fairness before raising it). —
+  run #15
+- [x] **Idempotent pipeline writes keyed by jobId** — (1) worker `runOne`
+  skips redelivered already-`completed` jobs before spending tokens; (2)
+  `resume_versions.job_id` (new column, unique) + pipeline upsert-per-jobId
+  (redelivery updates the same row, no duplicate version); (3) `usage_ledger`
+  unique per jobId (`recordUsage` → conflict no-op; DDL dedupes pre-fix rows
+  before creating the index). (Credits already idempotent via `settle`.) —
+  run #15
 - [ ] **Shared rate-limit store.** The `globalThis` Map limiter is per-instance
   → real limit becomes N×. Move to Redis/Upstash (or a DB/edge limiter) before
   multiple instances.
-- [ ] **SSE on serverless.** The stream tails the row every 600ms and holds the
-  connection open — Lambda/Vercel cap streaming duration. It's already
-  reconnect-safe, so: bound the stream (~30–60s) + let the client reconnect, or
-  run the web tier on a long-lived container (Fly/ECS). Consider LISTEN/NOTIFY
-  push later.
+- [x] **SSE on serverless.** One connection is now BOUNDED
+  (`QUEUE_SSE_MAX_MS`, default 55s; 0 = unbounded for long-lived containers):
+  the stream closes cleanly and the EventSource reconnects with the same
+  jobId (row = source of truth). Client hardened: any server message resets
+  the give-up counter, and a still-queued job now gets an initial `status`
+  event so silent connections are impossible. LISTEN/NOTIFY push stays a
+  later option. — run #15
 
 ### 3. Pay-per-use correctness & fairness
 
@@ -155,6 +173,7 @@ The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
 
 | # | Date | Start % | End % | Did |
 |---|---|---|---|---|
+| 15 | 2026-07-09 | 77% | 77% | AJ verified run #14's `--db` ledger walk ✓ (Stripe/queue live checks still pending → held points unchanged). Hardening §1 DONE: role-aware pools (`PROCESS_ROLE=worker`, web max 3 + idle/connect timeouts, worker max 5 + `DATABASE_URL_DIRECT`), web pg-boss send-only (`supervise/schedule:false`, max 2, `migrate:false` under `DB_AUTO_MIGRATE=0`), `ensureSchema` skipped on the web tier under the same flag (worker always migrates). §2 mostly DONE: per-job abort via AsyncLocalStorage (`runWithAbortSignal`); idempotent writes keyed by jobId (worker skips redelivered completed jobs; `resume_versions.job_id` unique + upsert; `usage_ledger` unique per jobId with pre-index dedupe); SSE bounded (`QUEUE_SSE_MAX_MS` 55s default, clean close + auto-reconnect, client resets its give-up counter on any message, initial `status` event for queued jobs). Remaining §2: S3 artifacts, shared rate-limit store. Solo-dev behavior unchanged throughout (all knobs default to today's behavior). tsc ✓, queue self-test 15/15 ✓, credits self-test ✓. |
 | 14 | 2026-07-09 | 77% | 77% | Hardening §0 DONE — credit-model migration finished, tree green. `enqueueTailor`/`retryJob` gate with jobId-keyed `assertCanEnqueue` + release-on-failure; worker settles on completion, releases on terminal-fail/cancel/DLQ (retryable keeps the hold — same jobId re-runs); queued-job cancel releases its hold. Deleted `billing/subscription.ts`/`plans.ts`/portal route; `/api/billing` + `/api/jobs` now serve credit balance; checkout → one-time `mode:"payment"` packs; webhook → idempotent `grantPurchase` per session (server-set metadata); `/billing` rebuilt (balance/packs/ledger); tailor page canAfford preflight + 402 top-up banner; routes map InsufficientCreditsError → 402. New `scripts/credits-selftest.mts` (pure ✓; `--db` ledger walk for AJ). queue-selftest re-pointed plans→packs (15/15 ✓). CLAUDE.md updated. tsc ✓. % unchanged (§0 is unweighted hardening); P4 held points now verify against the credit flow. |
 | 1 | 2026-07-05 | 0% | 5% | Tracker created. P1 groundwork: `users` table + local-user bootstrap in ensureSchema (idempotent), `user_id` on applications/email_events + backfill (32/88 rows), `currentUserId()` seam in `src/lib/auth/current-user.ts`, new inserts tagged (pipeline + gmail sync ×2). tsc ✓, migration verified on live DB. |
 | 2 | 2026-07-05 | 5% | 10% | PG port code-complete: schema → pg-core (same table/column names; jsonb/boolean/timestamptz), db client → pg Pool with schema-readiness latch on every query, backups → JSON snapshots only (Neon PITR owns physical durability), `scripts/migrate-to-postgres.mts` (idempotent, count-verified, sqlite kept as rollback), scripts get .env loader, drizzle.config → postgresql, deps pg/@types/pg, CLAUDE.md updated. tsc ✓. **Blocked on AJ**: Neon `DATABASE_URL` into `.env`, then `npm run db:migrate-data` + `npm run dev`. |
@@ -209,6 +228,19 @@ Known beta limitations (revisit later): a job in retry-backoff still shows
 (single-user race window — P5 can add a unique partial index); worker
 concurrency is 1 by design (the pipeline's abort signal is process-global).
 
+## AJ verification steps for run #15 — hardening §1/§2 (quick)
+
+Everything defaults to today's behavior; the quickest confidence check:
+
+1. `npm run dev` + `npm run worker` → tailor a JD (or `ANTHROPIC_MOCK=1`) →
+   run completes exactly as before. The worker log should still say
+   `ready — waiting for jobs`.
+2. Watch the tailor page through a run longer than ~55s: the stepper should
+   survive the (now routine) mid-run SSE reconnects without an error banner.
+3. Mid-run **cancel** still stops the run (per-job abort path).
+4. Optional deploy-mode dry-run: restart dev with `DB_AUTO_MIGRATE=0` → app
+   still works (tables already exist; web tier just skips DDL).
+
 ## AJ verification steps for run #14 — prepaid credits (supersedes the run #11 steps)
 
 Billing stays OFF (and the app unchanged) until you set Stripe env. To verify:
@@ -240,6 +272,19 @@ Billing stays OFF (and the app unchanged) until you set Stripe env. To verify:
 
 ## Decisions
 
+- **Process roles via `PROCESS_ROLE=worker`** (run #15). One env flag, set by
+  `scripts/worker.mts` before any import, drives pool sizing, direct-vs-pooled
+  URL choice, pg-boss supervision, and migration ownership. Deployment recipe:
+  web tier gets the `-pooler` URL in `DATABASE_URL` + `DB_AUTO_MIGRATE=0`;
+  worker gets `DATABASE_URL_DIRECT` and owns all DDL. Solo dev sets nothing.
+- **Per-job abort: AsyncLocalStorage, not a jobId Map** (run #15). The signal
+  rides the async context (`runWithAbortSignal`), so the pipeline and model
+  calls need no jobId threading, and it's structurally impossible to abort a
+  neighbor job. Worker concurrency stays 1 until §3's per-user fairness.
+- **SSE: bounded connection + reconnect, not LISTEN/NOTIFY** (run #15). The
+  row-tailing design was already reconnect-safe, so capping one connection at
+  `QUEUE_SSE_MAX_MS` (55s) makes it serverless-compatible with ~10 lines; push
+  can come later without changing the client contract.
 - **Billing model: prepaid credits, not subscriptions** (runs #13–14). One-time
   Stripe `mode:"payment"` credit packs (`packs.ts`); wallet = append-only
   `credit_ledger` − active `credit_holds`. Per run: `reserve(jobId)` at enqueue

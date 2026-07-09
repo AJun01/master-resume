@@ -1,5 +1,9 @@
 import PgBoss from "pg-boss";
-import { pgConnectionString } from "../db/conn";
+import {
+  isWorkerProcess,
+  pgConnectionString,
+  shouldRunMigrations,
+} from "../db/conn";
 import {
   JOB_EXPIRE_SEC,
   RETRY_BACKOFF,
@@ -16,6 +20,14 @@ import {
  * the same Postgres, sharing pg-boss's own `pgboss` schema. Queues are created
  * idempotently on first start.
  *
+ * Tiering (pre-beta hardening §1): only the WORKER runs a fully supervised
+ * instance (maintenance timers, cron scheduler, migrations). The web tier is
+ * SEND-ONLY — `supervise:false, schedule:false` always (no maintenance loops
+ * or extra connections per serverless cold instance), and `migrate:false`
+ * when `DB_AUTO_MIGRATE=0` (deployments: the worker owns pg-boss migrations).
+ * Solo dev defaults keep web-side migrate ON so `npm run dev` alone still
+ * bootstraps a fresh database.
+ *
  * Server-only: imports pg-boss (node net + pg). Never import from client code.
  */
 
@@ -26,12 +38,21 @@ export async function getBoss(): Promise<PgBoss> {
   if (_boss) return _boss;
   if (_starting) return _starting;
   _starting = (async () => {
+    const supervised = isWorkerProcess();
     const boss = new PgBoss({
       connectionString: pgConnectionString(),
       // Neon requires TLS; match the app pool (db/index.ts).
       ssl: { rejectUnauthorized: false },
       // Keep pg-boss's pool small — it runs alongside the app's own pg Pool.
-      max: 4,
+      // The send-only web instance needs even less than the worker.
+      max: supervised ? 4 : 2,
+      // Maintenance + cron belong to the single long-lived worker; a web
+      // instance only sends/cancels jobs.
+      supervise: supervised,
+      schedule: supervised,
+      // Web tier skips pg-boss schema migration when DB_AUTO_MIGRATE=0
+      // (deployment mode) — the worker/deploy step owns it.
+      migrate: supervised || shouldRunMigrations(),
       // Surface pg-boss internal errors instead of letting them crash silently.
     });
     boss.on("error", (e) => console.error("[pg-boss] error:", e));

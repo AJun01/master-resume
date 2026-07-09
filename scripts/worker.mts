@@ -1,3 +1,8 @@
+// Mark the process role BEFORE any db/queue import resolves connection config:
+// the worker gets the direct (non-pooler) URL when DATABASE_URL_DIRECT is set,
+// its own pool sizing, and always owns schema/pg-boss migrations (hardening §1).
+process.env.PROCESS_ROLE = "worker";
+
 import "./env.mts";
 import { ready } from "../src/lib/db";
 import { getBoss, stopBoss } from "../src/lib/queue/boss";

@@ -39,6 +39,16 @@ export const WORKER_CONCURRENCY = num(process.env.QUEUE_WORKER_CONCURRENCY, 1);
 /** How often the worker persists a heartbeat / the SSE route re-reads the row. */
 export const SSE_POLL_MS = num(process.env.QUEUE_SSE_POLL_MS, 600);
 
+/**
+ * Max lifetime of ONE SSE connection (hardening §2). Serverless platforms cap
+ * streaming duration, so the stream closes cleanly after this window and the
+ * client's EventSource auto-reconnects with the same jobId — the tailor_jobs
+ * row is the source of truth, so nothing is lost across reconnects. Long
+ * enough that a typical run needs only a few reconnects; short enough to fit
+ * under common serverless response limits. 0 = unbounded (long-lived server).
+ */
+export const SSE_MAX_MS = num(process.env.QUEUE_SSE_MAX_MS, 55_000);
+
 /** Terminal job states (no further progress will ever be emitted). */
 export const TERMINAL_JOB_STATES = ["completed", "failed", "dead"] as const;
 export type TerminalJobState = (typeof TERMINAL_JOB_STATES)[number];
