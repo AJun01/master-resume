@@ -1,37 +1,56 @@
 import { NextResponse } from "next/server";
 import { currentUserId } from "@/lib/auth/current-user";
-import { purchasablePlans } from "@/lib/billing/plans";
+import {
+  CREDITS_PER_RUN,
+  getBalance,
+  hasEnough,
+  listLedger,
+} from "@/lib/billing/credits";
+import { purchasablePacks } from "@/lib/billing/packs";
 import { billingEnabled } from "@/lib/billing/stripe";
-import { getUserPlanId } from "@/lib/billing/subscription";
-import { resolveLimits } from "@/lib/billing/enforce";
 import { getPeriodUsage } from "@/lib/queue/quota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Billing status for the /billing page: current plan, catalog, usage. */
+/** Billing status for the /billing page (credit model): balance, packs,
+ * recent ledger, month-to-date usage, and a run-affordability preflight. */
 export async function GET() {
   try {
     const userId = await currentUserId();
-    const [plan, usage, limits] = await Promise.all([
-      getUserPlanId(userId),
+    if (!billingEnabled()) {
+      // Solo dev / billing off: unlimited, nothing to show or buy.
+      return NextResponse.json({
+        billingEnabled: false,
+        creditsPerRun: CREDITS_PER_RUN,
+        canAfford: true,
+      });
+    }
+    const [balance, ledger, usage] = await Promise.all([
+      getBalance(userId),
+      listLedger(userId),
       getPeriodUsage(userId),
-      resolveLimits(userId),
     ]);
-    const plans = purchasablePlans().map((p) => ({
+    const packs = purchasablePacks().map((p) => ({
       id: p.id,
       label: p.label,
+      credits: p.credits,
       priceUsd: p.priceUsd,
-      runs: p.runs,
-      costUsd: p.costUsd,
-      configured: Boolean(p.priceId),
     }));
     return NextResponse.json({
-      billingEnabled: billingEnabled(),
-      plan,
-      plans,
+      billingEnabled: true,
+      balance,
+      creditsPerRun: CREDITS_PER_RUN,
+      canAfford: hasEnough(balance.available, CREDITS_PER_RUN),
+      packs,
+      ledger: ledger.map((l) => ({
+        id: l.id,
+        kind: l.kind,
+        credits: l.credits,
+        note: l.note,
+        createdAt: l.createdAt,
+      })),
       usage,
-      limits,
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Failed to load billing";

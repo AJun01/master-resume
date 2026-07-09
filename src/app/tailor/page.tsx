@@ -52,6 +52,7 @@ export default function TailorPage() {
   const [liveLabel, setLiveLabel] = useState<string | null>(null);
   const [result, setResult] = useState<DoneResult | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+  const [needTopUp, setNeedTopUp] = useState(false);
 
   const esRef = useRef<EventSource | null>(null);
   const errCount = useRef(0);
@@ -133,6 +134,17 @@ export default function TailorPage() {
     };
   }, [startStream]);
 
+  // Credit preflight (credit model): warn before the user pastes a JD and
+  // submits into a 402. Purely advisory — the enqueue route re-checks.
+  useEffect(() => {
+    fetch("/api/billing")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && d.billingEnabled && d.canAfford === false) setNeedTopUp(true);
+      })
+      .catch(() => {});
+  }, []);
+
   async function runTailor() {
     setError(null);
     setNotice(null);
@@ -158,6 +170,7 @@ export default function TailorPage() {
         }),
       });
       const data = await res.json();
+      if (res.status === 402) setNeedTopUp(true);
       if (!res.ok) throw new Error(data.error || "Failed to enqueue");
 
       const id = data.jobId as string;
@@ -283,6 +296,14 @@ export default function TailorPage() {
         {notice && (
           <div className="rounded border-l-2 border-accent bg-accent/5 px-3 py-2 text-sm text-muted">
             {notice}
+          </div>
+        )}
+        {needTopUp && (
+          <div className="rounded border-l-2 border-danger bg-danger/5 px-3 py-2 text-sm text-danger">
+            You&apos;re out of credits — tailoring is paused until you top up.{" "}
+            <Link href="/billing" className="underline">
+              Buy credits
+            </Link>
           </div>
         )}
         {error && (

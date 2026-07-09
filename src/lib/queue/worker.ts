@@ -20,6 +20,7 @@ import {
   saveProgress,
 } from "./jobs";
 import { recordUsage } from "./quota";
+import { release, settle } from "../billing/credits";
 import type { TailorJobData, TailorJobInput, TailorJobResult } from "./types";
 
 /**
@@ -63,6 +64,7 @@ async function runOne(jobId: string): Promise<void> {
   }
   if (row.cancelRequested) {
     await markCancelled(jobId);
+    await release(jobId).catch(() => {}); // cancelled before start — no charge
     return;
   }
 
@@ -117,6 +119,15 @@ async function runOne(jobId: string): Promise<void> {
       suggestionsCount: result.suggestions.length,
     };
     await markCompleted(jobId, jobResult);
+    // Settle the credit reservation into a permanent debit (idempotent per
+    // jobId — a duplicated completion can't double-charge). Best-effort like
+    // the ledger write: a hiccup must not fail a done job; the leftover hold
+    // is visible on /billing and safe (it holds, never overcharges).
+    try {
+      await settle(jobId);
+    } catch (e) {
+      console.warn(`[worker] ${jobId} credit settle failed (hold kept):`, e);
+    }
     // Append the run's token spend to the cost ledger (feeds per-user quotas +
     // future billing). Best-effort: a ledger hiccup must not fail a done job.
     try {
@@ -141,6 +152,7 @@ async function runOne(jobId: string): Promise<void> {
 
     if (isCancellation(e)) {
       await markCancelled(jobId);
+      await release(jobId).catch(() => {}); // cancelled — no charge
       console.log(`[worker] ${jobId} cancelled`);
       return; // handled — no retry
     }
@@ -152,6 +164,7 @@ async function runOne(jobId: string): Promise<void> {
     }
 
     await markFailed(jobId, msg);
+    await release(jobId).catch(() => {}); // terminal failure — no charge
     console.error(`[worker] ${jobId} terminal failure (no retry): ${msg}`);
   } finally {
     setActiveAbortSignal(null);

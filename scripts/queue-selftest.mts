@@ -18,12 +18,7 @@ import {
   quotasDisabled,
 } from "../src/lib/queue/quota.ts";
 import { sanitizeSslMode } from "../src/lib/db/conn.ts";
-import {
-  DEFAULT_PLAN,
-  isPlanId,
-  planForPriceId,
-  planLimits,
-} from "../src/lib/billing/plans.ts";
+import { packById, packForPriceId } from "../src/lib/billing/packs.ts";
 
 let n = 0;
 const ok = (label: string) => {
@@ -148,17 +143,13 @@ assert.equal(isOverTokenCeiling(u(1000), 1000).over, true);
 assert.equal(isOverTokenCeiling({ runs: 0, inputTokens: 600, outputTokens: 600, costUsd: 0 }, 1000).over, true);
 ok("token ceiling caps input+output, 0 disables");
 
-// ---- billing plans (pure) ----
-assert.deepEqual(planLimits("pro"), { runs: 300, costUsd: 60 });
-assert.deepEqual(planLimits("free"), { runs: 10, costUsd: 3 });
-assert.deepEqual(planLimits("local"), { runs: 0, costUsd: 0 });
-assert.deepEqual(planLimits("bogus" as never), planLimits(DEFAULT_PLAN));
-ok("planLimits per plan, unknown → default");
-
-assert.equal(isPlanId("pro"), true);
-assert.equal(isPlanId("enterprise"), false);
-assert.equal(planForPriceId(null), null);
-assert.equal(planForPriceId("price_not_configured"), null);
-ok("isPlanId + planForPriceId guard unknowns");
+// ---- billing packs (pure) ----
+assert.equal(packById("starter")?.credits, 50);
+assert.equal(packById("plus")?.credits, 200);
+assert.equal(packById("enterprise"), undefined);
+assert.equal(packById(null), undefined);
+assert.equal(packForPriceId(null), undefined);
+assert.equal(packForPriceId("price_not_configured"), undefined);
+ok("packById + packForPriceId guard unknowns");
 
 console.log(`\nqueue self-test: ${n} groups passed ✓`);

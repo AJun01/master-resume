@@ -48,6 +48,7 @@ export default function JobsPage() {
   const [dead, setDead] = useState<DeadLetterRow[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [limits, setLimits] = useState<Limits | null>(null);
+  const [credits, setCredits] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
 
@@ -60,6 +61,7 @@ export default function JobsPage() {
       setDead(data.deadLetters ?? []);
       setUsage(data.usage ?? null);
       setLimits(data.limits ?? null);
+      setCredits(typeof data.credits === "number" ? data.credits : null);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load jobs");
@@ -108,9 +110,11 @@ export default function JobsPage() {
             ? ` / $${limits.costUsd.toFixed(2)}`
             : ""}{" "}
           · {(usage.inputTokens + usage.outputTokens).toLocaleString()} tokens
-          {limits && limits.runs === 0 && limits.costUsd === 0
-            ? " · no quota set"
-            : ""}
+          {credits !== null
+            ? ` · ${credits} credit${credits === 1 ? "" : "s"} left`
+            : limits && limits.runs === 0 && limits.costUsd === 0
+              ? " · no quota set"
+              : ""}
         </div>
       )}
 

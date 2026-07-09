@@ -1,21 +1,19 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { billingEnabled, getStripe } from "@/lib/billing/stripe";
-import { DEFAULT_PLAN, planForPriceId } from "@/lib/billing/plans";
-import {
-  getByCustomerId,
-  upsertSubscription,
-} from "@/lib/billing/subscription";
+import { grantPurchase } from "@/lib/billing/credits";
+import { packById } from "@/lib/billing/packs";
 
 export const runtime = "nodejs";
 // Stripe needs the raw, unparsed body to verify the signature.
 export const dynamic = "force-dynamic";
 
 /**
- * Stripe webhook (roadmap P4). Verifies the signature against
- * STRIPE_WEBHOOK_SECRET, then mirrors subscription lifecycle events into our
- * `subscriptions` table. Signature verification is mandatory — an unverified
- * body is rejected 400 (never trusted to change entitlements).
+ * Stripe webhook (roadmap P4, credit model). Verifies the signature against
+ * STRIPE_WEBHOOK_SECRET, then grants prepaid credits for completed one-time
+ * checkout sessions. Signature verification is mandatory — an unverified body
+ * is rejected 400 (never trusted to grant credits). The grant is idempotent
+ * per Checkout session, so Stripe's redeliveries can't double-credit.
  */
 export async function POST(req: Request) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -42,34 +40,13 @@ export async function POST(req: Request) {
   }
 
   try {
-    switch (event.type) {
-      case "checkout.session.completed": {
-        const session = event.data.object as Stripe.Checkout.Session;
-        const subId =
-          typeof session.subscription === "string"
-            ? session.subscription
-            : session.subscription?.id;
-        const userId =
-          session.client_reference_id ?? session.metadata?.userId ?? null;
-        if (subId) {
-          const sub = await stripe.subscriptions.retrieve(subId);
-          await mirror(sub, userId);
-        }
-        break;
-      }
-      case "customer.subscription.created":
-      case "customer.subscription.updated":
-      case "customer.subscription.deleted": {
-        const sub = event.data.object as Stripe.Subscription;
-        await mirror(sub, sub.metadata?.userId ?? null);
-        break;
-      }
-      default:
-        // Unhandled event types are acknowledged (200) so Stripe stops retrying.
-        break;
+    if (event.type === "checkout.session.completed") {
+      const session = event.data.object as Stripe.Checkout.Session;
+      await grantFromSession(session);
     }
+    // All other event types are acknowledged (200) so Stripe stops retrying.
   } catch (e) {
-    // Log + 500 so Stripe retries transient failures (our upsert is idempotent).
+    // Log + 500 so Stripe retries transient failures (the grant is idempotent).
     console.error("[stripe webhook] handler error:", e);
     return NextResponse.json({ error: "Handler error" }, { status: 500 });
   }
@@ -77,52 +54,37 @@ export async function POST(req: Request) {
   return NextResponse.json({ received: true });
 }
 
-/** Mirror a Stripe subscription into our table. Resolves the user id from the
- * subscription metadata, else the customer→user mapping we already stored. */
-async function mirror(
-  sub: Stripe.Subscription,
-  userIdHint: string | null,
+/** Grant the purchased credits for a paid checkout session. The credit amount
+ * comes from the session metadata WE set server-side at checkout creation
+ * (signature-verified round trip), falling back to the pack catalog. */
+async function grantFromSession(
+  session: Stripe.Checkout.Session,
 ): Promise<void> {
-  const customerId =
-    typeof sub.customer === "string" ? sub.customer : sub.customer.id;
+  if (session.payment_status !== "paid") return; // async payment still pending
 
-  let userId = userIdHint;
-  if (!userId) {
-    const existing = await getByCustomerId(customerId);
-    userId = existing?.userId ?? null;
-  }
+  const userId =
+    session.client_reference_id ?? session.metadata?.userId ?? null;
   if (!userId) {
     console.warn(
-      `[stripe webhook] no user for subscription ${sub.id} / customer ${customerId} — ignoring`,
+      `[stripe webhook] session ${session.id} has no user reference — ignoring`,
     );
     return;
   }
 
-  // `plan` mirrors the actual subscribed price; ENTITLEMENT is gated separately
-  // by `status` in getUserPlanId (active/trialing). So a user who schedules a
-  // cancellation (status stays "active", cancel_at_period_end=true) keeps Pro
-  // until the period actually ends and Stripe sends the "canceled" event.
-  const priceId = sub.items.data[0]?.price?.id ?? null;
-  const plan = planForPriceId(priceId) ?? DEFAULT_PLAN;
+  const fromMeta = Number(session.metadata?.credits);
+  const credits =
+    Number.isFinite(fromMeta) && fromMeta > 0
+      ? Math.floor(fromMeta)
+      : packById(session.metadata?.packId)?.credits ?? 0;
+  if (credits <= 0) {
+    console.warn(
+      `[stripe webhook] session ${session.id} resolves to 0 credits — ignoring`,
+    );
+    return;
+  }
 
-  await upsertSubscription({
-    userId,
-    stripeCustomerId: customerId,
-    stripeSubscriptionId: sub.id,
-    plan,
-    status: sub.status,
-    currentPeriodEnd: periodEnd(sub),
-  });
-}
-
-/** current_period_end has moved between the subscription top level and per-item
- * across recent API versions — read whichever is present, defensively. */
-function periodEnd(sub: Stripe.Subscription): Date | null {
-  const top = (sub as unknown as { current_period_end?: number })
-    .current_period_end;
-  const item = (
-    sub.items.data[0] as unknown as { current_period_end?: number } | undefined
-  )?.current_period_end;
-  const secs = top ?? item;
-  return typeof secs === "number" ? new Date(secs * 1000) : null;
+  await grantPurchase(userId, session.id, credits);
+  console.log(
+    `[stripe webhook] granted ${credits} credits to ${userId} (session ${session.id})`,
+  );
 }

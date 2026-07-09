@@ -51,9 +51,11 @@ export async function POST(req: Request) {
     const status =
       name === "QuotaExceededError"
         ? 429
-        : /unauthorized/i.test(msg)
-          ? 401
-          : 500;
+        : name === "InsufficientCreditsError"
+          ? 402
+          : /unauthorized/i.test(msg)
+            ? 401
+            : 500;
     return NextResponse.json({ error: msg }, { status });
   }
 }

@@ -64,21 +64,30 @@ export async function enqueueTailor(
 
   if (dupe) return { jobId: dupe.id, deduped: true };
 
-  // A genuinely new run is gated by plan quota + the hard token ceiling; a
-  // deduped hit above is free. Throws QuotaExceededError → 429 at the route.
-  await assertCanEnqueue(userId);
-
   // The row id doubles as the pg-boss job id, which pg-boss v10 casts to uuid —
   // so it MUST be a real UUID, not the app's readable newId() prefix scheme.
+  // Generated BEFORE the gate: the credit reservation is keyed by this jobId.
   const jobId = randomUUID();
-  await db.insert(tailorJobs).values({
-    id: jobId,
-    userId,
-    idempotencyKey: key,
-    status: "queued",
-    input,
-  });
-  await sendToQueue(jobId);
+
+  // A genuinely new run is gated by env quotas + the hard token ceiling + a
+  // prepaid-credit reservation; a deduped hit above is free. Throws
+  // QuotaExceededError → 429 / InsufficientCreditsError → 402 at the route.
+  await assertCanEnqueue(userId, jobId);
+
+  try {
+    await db.insert(tailorJobs).values({
+      id: jobId,
+      userId,
+      idempotencyKey: key,
+      status: "queued",
+      input,
+    });
+    await sendToQueue(jobId);
+  } catch (e) {
+    // Don't strand the credit hold if the insert/enqueue fails after reserve.
+    await release(jobId).catch(() => {});
+    throw e;
+  }
   return { jobId, deduped: false };
 }
 
@@ -251,6 +260,8 @@ export async function moveToDeadLetter(
     error: row.error,
     attempts: row.attempts,
   });
+  // A dead-lettered run never charges — drop its credit reservation.
+  await release(jobId).catch(() => {});
 }
 
 export async function isCancelRequested(jobId: string): Promise<boolean> {
@@ -287,6 +298,10 @@ export async function requestCancel(
   } catch {
     // Already active/gone in pg-boss — the cooperative flag still stops it.
   }
+  // A still-queued job may never reach the worker after boss.cancel, so its
+  // credit hold is released here; an active job is released by the worker's
+  // cancellation path instead.
+  if (row.status === "queued") await release(jobId).catch(() => {});
   return true;
 }
 
@@ -303,19 +318,25 @@ export async function retryJob(
   if (!row) return null;
   if (row.status !== "failed" && row.status !== "dead") return null;
 
-  // A manual retry runs the full (token-spending) pipeline again, so it's gated
-  // by the same plan quota + hard ceiling as a fresh enqueue.
-  await assertCanEnqueue(userId);
-
   const newJobId = randomUUID(); // pg-boss job id must be a uuid (see enqueueTailor)
-  await db.insert(tailorJobs).values({
-    id: newJobId,
-    userId,
-    idempotencyKey: row.idempotencyKey,
-    status: "queued",
-    input: row.input as TailorJobInput,
-  });
-  await sendToQueue(newJobId);
+
+  // A manual retry runs the full (token-spending) pipeline again, so it's gated
+  // by the same quotas + credit reservation as a fresh enqueue.
+  await assertCanEnqueue(userId, newJobId);
+
+  try {
+    await db.insert(tailorJobs).values({
+      id: newJobId,
+      userId,
+      idempotencyKey: row.idempotencyKey,
+      status: "queued",
+      input: row.input as TailorJobInput,
+    });
+    await sendToQueue(newJobId);
+  } catch (e) {
+    await release(newJobId).catch(() => {});
+    throw e;
+  }
 
   await db
     .update(jobDeadLetter)

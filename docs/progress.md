@@ -7,6 +7,11 @@
 
 ## Overall progress: **77%** — P1–P4 CODE-COMPLETE + P5 mock mode done (88% once AJ live-verifies queue/quotas/Stripe + P2 login/invite; then P5 deploy + load-test, 12 pts, remain)
 
+> ✅ Run #14 finished the prepaid-credit migration (hardening §0): **tree is
+> green again** (tsc ✓, queue self-test 15/15 ✓, credits self-test ✓). P4 is now
+> credit-model end-to-end. Hardening §1–§3 remain (deploy-blocking, unweighted).
+> P4's held points still await live Stripe verification (see run #14 steps).
+
 Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
 ## Phase 1 — Multi-tenant foundation (25 pts)
@@ -37,6 +42,11 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
 ## Phase 4 — Billing (15 pts)
 
+> Run #14 replaced the subscription-plan model below with **prepaid credits**
+> (see hardening §0 for what shipped). The three items still carry the phase's
+> points; their held points now verify against the credit flow (run #14 steps)
+> instead of the old plan flow.
+
 - [~] (7, counting 5) Stripe subscriptions + webhook → `subscriptions` table — run #11: `src/lib/billing/*` (plans catalog, Stripe singleton, subscription mirror) + `subscriptions` table; `/api/billing/checkout` (Checkout Session), `/api/billing/webhook` (signature-verified against raw body, mirrors checkout.session.completed + customer.subscription.* → upsert), `/api/billing/portal`, `/billing` pricing page. Billing OFF unless `STRIPE_SECRET_KEY` set (everyone → `local`/unlimited, zero solo-dev impact). Webhook made public in middleware by **exact** path match. Audited (ship, no blockers); fixed W2 (cancel-at-period-end kept paid access). tsc ✓. Held 2 pts pending live Stripe (test keys + `stripe listen` webhook + a real checkout).
 - [~] (4, counting 3) Quota middleware by plan — run #11: `billing/enforce.ts` `resolveLimits` = plan limits when billing on, env limits when off; `assertCanEnqueue` gates both `enqueueTailor` and manual `retryJob` (audit W1 fix); `/jobs` + `/billing` show the resolved plan limits. Plan-limit math unit-tested. Final point on a live plan switch changing the enforced cap.
 - [~] (4, counting 3) Hard per-user monthly token ceiling — run #11: `USER_MONTHLY_TOKEN_CEILING` (input+output tokens/month) applied in `assertCanEnqueue` **independently of plan** — caps even `local`/unlimited/Pro so a runaway loop can't rack up cost. `isOverTokenCeiling` unit-tested (0 = disabled). Final point on a live ceiling block.
@@ -48,10 +58,104 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 - [ ] (5) k6/Locust suite: 20 concurrent, duplicate-JD, mid-run disconnect, forced 429 — findings fixed
 - [ ] (2) Measured results recorded in production-roadmap.md §A, then proj9 bullets updated
 
+## Pre-beta architecture hardening (must-fix before launch)
+
+> Added run #13 (planning). Surfaced by moving from subscription-plans to a
+> **prepaid credit / pay-per-use** model and by thinking through a stateless AWS
+> deploy: connection-pool limits, statelessness across instances, and billing
+> correctness. Sequencing: **0 first (tree is red)** → 1 & 2 in parallel → 3.
+> None of this changes solo-dev behavior (all guards are default-off).
+> Update run #14: §0 is DONE — the next dev run starts on §1 & §2.
+
+### 0. Finish the credit-model migration — DONE run #14 (tree green)
+
+The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
+`credit_holds`, `enforce.assertCanEnqueue(userId, jobId, cost)`) is complete:
+
+- [x] `queue/jobs.ts` `enqueueTailor`: `jobId` generated BEFORE the gate,
+  `assertCanEnqueue(userId, jobId)`; insert/send wrapped so any failure after
+  `reserve` → `release(jobId)`. Same for `retryJob`. Extra: `requestCancel` of a
+  still-**queued** job releases its hold (boss.cancel means the worker never
+  sees it); an active job's hold is released by the worker's cancel path. —
+  run #14
+- [x] `queue/worker.ts`: completion → `settle(jobId)` (best-effort like the
+  usage-ledger write — a settle hiccup keeps the hold, never overcharges);
+  terminal-fail / cancel (both pre-start and mid-run) → `release(jobId)`;
+  dead-letter → `release` inside `moveToDeadLetter`. Retryable failures keep
+  the hold on purpose (same jobId re-runs). — run #14
+- [x] Subscription-plan layer removed: `billing/subscription.ts`, `plans.ts`,
+  and the `/api/billing/portal` route deleted (payment-mode packs have no
+  portal); `api/jobs/route.ts` + `api/billing/route.ts` rewritten around
+  credit balance (+ env `quotaLimits` for the /jobs header). — run #14
+- [x] `api/billing/webhook`: `checkout.session.completed` (payment_status
+  `paid`) → `grantPurchase(userId, session.id, credits)` — idempotent per
+  session; credits read from server-set session metadata with pack-catalog
+  fallback. `checkout` route → `mode:"payment"` packs from `packs.ts`. —
+  run #14
+- [x] `/billing` UI → balance (available/held) + buy-packs grid + recent
+  ledger; tailor page: advisory `canAfford` preflight banner on mount + 402
+  handling on submit, both linking to /billing. Routes map
+  `InsufficientCreditsError` → **402** (enqueue + manual retry). /jobs header
+  shows credits left. — run #14
+- [x] `scripts/credits-selftest.mts`: pure math (`availableFrom`, `hasEnough`)
+  always; `--db` runs a live reserve→settle / reserve→release / broke-402 /
+  double-settle / double-grant ledger walk against DATABASE_URL (throwaway
+  user, self-cleaning). Pure part verified ✓; run the `--db` walk locally
+  (sandbox has no Neon network). `queue-selftest` re-pointed from plans →
+  packs (15/15 ✓). — run #14
+
+### 1. DB pool / connection limits (deploy)
+
+- [ ] Web (serverless) uses Neon's **pooled** (`-pooler`, PgBouncer) connection
+  string with a LOW `max` (1–3) + `idleTimeoutMillis`/`connectionTimeoutMillis`;
+  the long-lived worker keeps its own small direct pool. (Today: one
+  `Pool({max:5})`, direct endpoint.)
+- [ ] **pg-boss must not run a supervised instance in the serverless web tier.**
+  `getBoss()` is called by the enqueue/cancel routes → on Lambda that starts
+  maintenance timers + a pool per cold instance. Start the web-side boss
+  **send-only** (`supervise:false, schedule:false, migrate:false`); only the
+  worker runs the full supervised instance + owns migrations.
+- [ ] Run schema/`ensureSchema` + pg-boss migration ONCE (worker boot or a
+  deploy step), not racing on every serverless cold start.
+
+### 2. Statelessness across instances (stateless AWS)
+
+- [ ] **Artifacts → object storage (S3).** The worker writes
+  `output/resumes/…` to local disk; a different web instance can't read it for
+  PDF export. This is a correctness blocker for >1 instance, not a P5 nicety —
+  write in the worker, read in the web tier via S3 keys (schema already carries
+  paths). Promotes the P5 "S3" item to pre-beta.
+- [ ] **Per-job abort, not process-global.** Replace `client.ts` `activeSignal`
+  with a `Map<jobId, AbortController>`; unblocks worker concurrency > 1.
+- [ ] **Idempotent pipeline writes keyed by jobId** — upsert the `resumeVersion`
+  and make `usage_ledger` unique per jobId so a pg-boss retry is a no-op, not a
+  duplicate version/charge. (Credits already idempotent via `settle`.)
+- [ ] **Shared rate-limit store.** The `globalThis` Map limiter is per-instance
+  → real limit becomes N×. Move to Redis/Upstash (or a DB/edge limiter) before
+  multiple instances.
+- [ ] **SSE on serverless.** The stream tails the row every 600ms and holds the
+  connection open — Lambda/Vercel cap streaming duration. It's already
+  reconnect-safe, so: bound the stream (~30–60s) + let the client reconnect, or
+  run the web tier on a long-lived container (Fly/ECS). Consider LISTEN/NOTIFY
+  push later.
+
+### 3. Pay-per-use correctness & fairness
+
+- [ ] **Settlement basis.** Decide flat `CREDITS_PER_RUN` vs **variable settle =
+  f(actual tokens)** from `usage_ledger` — "按使用付费" implies variable; reserve a
+  max estimate, settle the real cost, release the difference.
+- [ ] **Atomic reserve.** The optimistic place-hold-then-check can let two
+  concurrent enqueues both pass negative-check. Make reserve atomic (wallet row
+  `SELECT … FOR UPDATE`, or a balance CHECK) before multi-worker concurrency.
+- [ ] **Per-user fairness in the queue.** Replace global `concurrency=1` with a
+  pg-boss per-user singleton key (per-user serial, cross-user parallel) + raise
+  worker concurrency — depends on #2 (per-job abort + idempotent writes).
+
 ## Session log
 
 | # | Date | Start % | End % | Did |
 |---|---|---|---|---|
+| 14 | 2026-07-09 | 77% | 77% | Hardening §0 DONE — credit-model migration finished, tree green. `enqueueTailor`/`retryJob` gate with jobId-keyed `assertCanEnqueue` + release-on-failure; worker settles on completion, releases on terminal-fail/cancel/DLQ (retryable keeps the hold — same jobId re-runs); queued-job cancel releases its hold. Deleted `billing/subscription.ts`/`plans.ts`/portal route; `/api/billing` + `/api/jobs` now serve credit balance; checkout → one-time `mode:"payment"` packs; webhook → idempotent `grantPurchase` per session (server-set metadata); `/billing` rebuilt (balance/packs/ledger); tailor page canAfford preflight + 402 top-up banner; routes map InsufficientCreditsError → 402. New `scripts/credits-selftest.mts` (pure ✓; `--db` ledger walk for AJ). queue-selftest re-pointed plans→packs (15/15 ✓). CLAUDE.md updated. tsc ✓. % unchanged (§0 is unweighted hardening); P4 held points now verify against the credit flow. |
 | 1 | 2026-07-05 | 0% | 5% | Tracker created. P1 groundwork: `users` table + local-user bootstrap in ensureSchema (idempotent), `user_id` on applications/email_events + backfill (32/88 rows), `currentUserId()` seam in `src/lib/auth/current-user.ts`, new inserts tagged (pipeline + gmail sync ×2). tsc ✓, migration verified on live DB. |
 | 2 | 2026-07-05 | 5% | 10% | PG port code-complete: schema → pg-core (same table/column names; jsonb/boolean/timestamptz), db client → pg Pool with schema-readiness latch on every query, backups → JSON snapshots only (Neon PITR owns physical durability), `scripts/migrate-to-postgres.mts` (idempotent, count-verified, sqlite kept as rollback), scripts get .env loader, drizzle.config → postgresql, deps pg/@types/pg, CLAUDE.md updated. tsc ✓. **Blocked on AJ**: Neon `DATABASE_URL` into `.env`, then `npm run db:migrate-data` + `npm run dev`. |
 | 3 | 2026-07-05 | 11% | 16% | Profile per-user storage: store abstraction with dual backend, user_profiles table + DDL, loadMaster(userId?)/loadStyleCss(userId?) per-user caches, draft route character via store, profile-push script. tsc ✓. Local behavior byte-identical (dir backend). |
@@ -61,6 +165,7 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 | 7 | 2026-07-05 | 36% | 40% | Auth-surface rate limiting: three-layer middleware (rate limit → solo-dev pass-through → session gate), matcher widened to cover /api/auth + /signin. tsc ✓, limiter behavior verified via compiled unit test. |
 | 8 | 2026-07-05 | 40% | 43% | Account page via subagent, audited (currentUserId scoping + masterSchema gate confirmed): profile editor UI, dual-backend saves, cache invalidation. tsc ✓. P2 code-complete. |
 | 9 | 2026-07-08 | 43% | 60% | P3 reliability core (items 1–4) code-complete: pg-boss v10 queue (`src/lib/queue/*`) + standalone `npm run worker`; tailor flow moved off the inline request onto enqueue→worker→reconnect-safe SSE tailing the `tailor_jobs` row; new `tailor_jobs` + `job_dead_letter` tables (schema + ensureSchema DDL); pipeline threads explicit `userId`; retry/backoff with a retryable-vs-terminal classifier; dead-letter routing + `/jobs` admin view + manual retry; content-hash idempotency dedupe. Fresh-context audit found+fixed a blocker (pg-boss requires a uuid job id) and a warning (fire-and-forget progress reporter → made the reporter awaited). tsc ✓, queue self-test 9/9 ✓. Held 3 pts pending AJ's live worker smoke test. |
+| 13 | 2026-07-09 | 77% | 77% | Planning run (no score change). Architecture review for a stateless AWS deploy + the in-flight pivot from subscription plans → **prepaid credits** (`billing/credits.ts` + `credit_ledger`/`credit_holds` landed; enforce.ts rewritten). Wrote the "Pre-beta architecture hardening" plan: finish the credit migration (tree is currently red — 6 dangling refs), DB pool/connection limits (Neon pooler + send-only pg-boss in the web tier), statelessness across instances (S3 artifacts, per-job abort, idempotent writes, shared rate-limit store, bounded SSE), and pay-per-use correctness (variable settle, atomic reserve, per-user queue fairness). No code shipped this run. |
 | 12 | 2026-07-08 | 74% | 77% | P5 `ANTHROPIC_MOCK=1` mode: the 4 model calls (analyze/tailor/critic/fit) return canned typed outputs + realistic canned token usage when `ANTHROPIC_MOCK=1` — no API key, no network — while resolve/render/QA/DB/queue/billing run for real (empty canned tailor → resolve restores the verified baseline). Smoke-verified end-to-end vs the real master (`scripts/mock-pipeline-smoke.mts`): 14 bullets, ATS 100, QA pass, changeRatio 0. Lets AJ verify the queue/quota/billing chain (and run the P5 load test) for free. tsc ✓. |
 | 11 | 2026-07-08 | 63% | 74% | P4 billing code-complete: `src/lib/billing/*` (env-gated Stripe, plan catalog, subscription mirror) + `subscriptions` table; checkout/webhook/portal routes + `/billing` pricing page; webhook signature-verified on the raw body and made public via an exact-match middleware passthrough; plan-based quotas (`resolveLimits`/`assertCanEnqueue`, gating both enqueue and manual retry) + a plan-independent hard token ceiling. Billing OFF by default = zero solo-dev impact. Fresh-context audit → ship, no blockers; fixed W1 (retry bypassed the quota gate) + W2 (cancel-at-period-end downgraded a still-paid user). tsc ✓, self-test 16/16 ✓. Held 4 P4 pts pending live Stripe + quota verification. |
 | 10 | 2026-07-08 | 60% | 63% | P3 finished (items 5–6): append-only `usage_ledger` + per-user monthly quotas (`queue/quota.ts`, enforced at enqueue → 429, limits default unlimited for solo dev), worker writes the ledger on completion, `/jobs` shows month-to-date usage; judge/critic calls batched concurrently (drift-free, held the token-merge for an eval run). Also fixed the pg `sslmode=require` deprecation warning via a shared `db/conn.ts` sanitizer (→ `no-verify`, matching the existing rejectUnauthorized:false). tsc ✓, queue self-test 13/13 ✓. Held 5 P3 pts total pending AJ's live worker+quota smoke test. |
@@ -104,30 +209,51 @@ Known beta limitations (revisit later): a job in retry-backoff still shows
 (single-user race window — P5 can add a unique partial index); worker
 concurrency is 1 by design (the pipeline's abort signal is process-global).
 
-## AJ verification steps for run #11 — billing (flips 74% → higher)
+## AJ verification steps for run #14 — prepaid credits (supersedes the run #11 steps)
 
 Billing stays OFF (and the app unchanged) until you set Stripe env. To verify:
 
-1. `npm install` (adds `stripe`).
+1. Ledger walk without Stripe: `npx tsx scripts/credits-selftest.mts --db`
+   (needs `DATABASE_URL`; uses a dummy Stripe key + throwaway user, cleans up).
+   Expect 8 groups ✓ incl. reserve→settle, reserve→release, broke-402,
+   double-settle and double-grant idempotency.
 2. `.env`: `STRIPE_SECRET_KEY=sk_test_…`, `STRIPE_WEBHOOK_SECRET=whsec_…`
-   (from `stripe listen`), `STRIPE_PRICE_PRO=price_…` (a test recurring price),
-   optional `APP_URL=http://localhost:3000`.
+   (from `stripe listen`), `STRIPE_PRICE_PACK_STARTER=price_…` and/or
+   `STRIPE_PRICE_PACK_PLUS=price_…` (**one-time** test prices, not recurring),
+   optional `APP_URL`, `SIGNUP_FREE_CREDITS` (default 10), `CREDITS_PER_RUN`
+   (default 1).
 3. `stripe listen --forward-to localhost:3000/api/billing/webhook` in a terminal.
-4. `/billing` → shows current plan (`free`) + the Pro card → **Upgrade** →
-   Stripe test checkout (card `4242…`) → back to `/billing?checkout=success`;
-   the webhook should flip you to `pro`. Confirm a `subscriptions` row.
-5. **Quota block**: with `pro`, or set `USER_MONTHLY_TOKEN_CEILING=1` (or a low
-   `USER_MONTHLY_COST_LIMIT_USD`), tailor until the next enqueue returns **429**.
-   The ceiling applies even on unlimited plans.
-6. **Manage/cancel**: `/billing` → Manage billing → cancel → confirm you keep
-   Pro until period end (status stays active), then downgrade after the final
-   `customer.subscription.deleted` event.
-
-The hard token ceiling (`USER_MONTHLY_TOKEN_CEILING`) works **without** Stripe —
-it reads the `usage_ledger`, so you can verify item 3 in solo-dev mode too.
+4. `/billing` → shows balance (signup grant appears on first view) + pack
+   cards → **Buy** → Stripe test checkout (card `4242…`, one-time payment) →
+   back to `/billing?checkout=success`; the webhook grants the credits —
+   confirm a `purchase` row in the ledger table and the higher balance.
+5. Tailor a JD (with `npm run worker` running) → job completes → `/billing`
+   shows a `Tailor run` debit; `/jobs` header shows credits left. Cancel or
+   force-fail a run → **no** debit (hold released).
+6. **402 path**: set `CREDITS_PER_RUN` above your balance (or spend it down) →
+   the tailor page shows the top-up banner and a submit returns **402** with a
+   Billing link. Cheap alternative: `ANTHROPIC_MOCK=1` runs the whole chain
+   for free.
+7. The hard token ceiling (`USER_MONTHLY_TOKEN_CEILING`) still works without
+   Stripe — it reads `usage_ledger` and returns **429** (429 = quota/ceiling,
+   402 = out of credits).
 
 ## Decisions
 
+- **Billing model: prepaid credits, not subscriptions** (runs #13–14). One-time
+  Stripe `mode:"payment"` credit packs (`packs.ts`); wallet = append-only
+  `credit_ledger` − active `credit_holds`. Per run: `reserve(jobId)` at enqueue
+  → `settle(jobId)` on completion / `release(jobId)` otherwise — every step
+  idempotent per jobId, so pg-boss retries can't double-charge and webhook
+  redeliveries can't double-grant (unique indexes on `job_id` + Stripe session
+  id enforce this in the DB, not just in code). Broke wallet → HTTP 402 (429
+  stays quota/ceiling). Retryable failures deliberately KEEP the hold (the same
+  jobId will re-run; DLQ releases it). Settle-on-completion is best-effort by
+  design: a hiccup leaves a visible hold (conservative) rather than failing a
+  finished job. Signup grant (`SIGNUP_FREE_CREDITS`, default 10) materializes
+  idempotently on first wallet touch. Known §3 follow-ups unchanged: flat
+  `CREDITS_PER_RUN` for now (variable settle later), optimistic reserve needs
+  an atomic guard before multi-worker concurrency.
 - **Job queue: pg-boss v10** (run #9). Postgres-native (no Redis), reuses
   `DATABASE_URL`, owns its `pgboss` schema. Our `tailor_jobs` row is the
   authoritative, user-facing state the SSE stream tails; pg-boss owns

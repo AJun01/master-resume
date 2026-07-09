@@ -4,28 +4,28 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { currentUserId } from "@/lib/auth/current-user";
-import { PLANS, isPlanId } from "@/lib/billing/plans";
+import { packById } from "@/lib/billing/packs";
 import { billingEnabled, getStripe, siteUrl } from "@/lib/billing/stripe";
-import { getSubscription } from "@/lib/billing/subscription";
 
 export const runtime = "nodejs";
 
-const bodySchema = z.object({ plan: z.string() });
+const bodySchema = z.object({ pack: z.string() });
 
-/** Start a Stripe Checkout session for a plan (roadmap P4). Returns the hosted
- * checkout URL; the webhook records the subscription once payment completes. */
+/** Start a Stripe Checkout session for a one-time credit pack (roadmap P4,
+ * credit model). Returns the hosted checkout URL; the webhook grants the
+ * credits once payment completes. */
 export async function POST(req: Request) {
   if (!billingEnabled()) {
     return NextResponse.json({ error: "Billing is not enabled." }, { status: 404 });
   }
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success || !isPlanId(parsed.data.plan)) {
-    return NextResponse.json({ error: "Unknown plan." }, { status: 400 });
+  const pack = parsed.success ? packById(parsed.data.pack) : undefined;
+  if (!pack) {
+    return NextResponse.json({ error: "Unknown credit pack." }, { status: 400 });
   }
-  const plan = PLANS[parsed.data.plan];
-  if (!plan.purchasable || !plan.priceId) {
+  if (!pack.priceId) {
     return NextResponse.json(
-      { error: `Plan "${plan.id}" is not purchasable (missing STRIPE_PRICE_*).` },
+      { error: `Pack "${pack.id}" is not purchasable (missing STRIPE_PRICE_PACK_*).` },
       { status: 400 },
     );
   }
@@ -34,9 +34,7 @@ export async function POST(req: Request) {
     const userId = await currentUserId();
     const stripe = getStripe();
 
-    // Reuse the user's Stripe customer if we've seen one; otherwise let Checkout
-    // create it. Email is best-effort (helps Stripe dedupe customers).
-    const existing = await getSubscription(userId);
+    // Email is best-effort (helps Stripe dedupe customers across purchases).
     const [u] = await db
       .select({ email: users.email })
       .from(users)
@@ -44,20 +42,15 @@ export async function POST(req: Request) {
       .limit(1);
 
     const session = await stripe.checkout.sessions.create({
-      mode: "subscription",
-      line_items: [{ price: plan.priceId, quantity: 1 }],
+      mode: "payment",
+      line_items: [{ price: pack.priceId, quantity: 1 }],
       success_url: `${siteUrl()}/billing?checkout=success`,
       cancel_url: `${siteUrl()}/billing?checkout=cancelled`,
       client_reference_id: userId,
-      ...(existing?.stripeCustomerId
-        ? { customer: existing.stripeCustomerId }
-        : u?.email
-          ? { customer_email: u.email }
-          : {}),
-      // Carry our user id on the subscription so every later webhook can map
-      // customer → user without a lookup.
-      subscription_data: { metadata: { userId } },
-      metadata: { userId, plan: plan.id },
+      ...(u?.email ? { customer_email: u.email } : {}),
+      // The webhook grants credits from this server-set metadata (recorded at
+      // purchase time, so later pack-catalog changes can't reprice old buys).
+      metadata: { userId, packId: pack.id, credits: String(pack.credits) },
     });
 
     return NextResponse.json({ url: session.url });
