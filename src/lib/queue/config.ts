@@ -42,6 +42,11 @@ export const WORKER_CONCURRENCY = num(process.env.QUEUE_WORKER_CONCURRENCY, 1);
  * active run (per-user fairness deferral, hardening §3). Jittered +0–50%. */
 export const FAIRNESS_DEFER_SEC = num(process.env.QUEUE_FAIRNESS_DEFER_SEC, 15);
 
+/** Worker queue-depth heartbeat interval, seconds (0 = off). One log line per
+ * tick — human-greppable in `logs tail` AND a stable anchor for a CloudWatch
+ * metric filter (backlog alarms / depth-based scaling later). */
+export const DEPTH_HEARTBEAT_SEC = num(process.env.QUEUE_DEPTH_LOG_SEC, 60);
+
 /** How often the worker persists a heartbeat / the SSE route re-reads the row. */
 export const SSE_POLL_MS = num(process.env.QUEUE_SSE_POLL_MS, 600);
 

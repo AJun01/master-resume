@@ -27,6 +27,19 @@
       ~$13/年,或把现有域名的一条子域托管过来)。没域名也能先部 HTTP
       staging(§3),但登录测不了。
 
+## 2a. S3 制品桶(一次性,stack 外——开关机不丢数据)
+
+> 桶和 Neon/SSM 一样是**常驻状态**,故不进 CDK stack:`cdk destroy` 拆计算,
+> 简历制品原地不动。名字必须是 `resume-tailor-artifacts-<账号ID>`
+> (或部署时 `-c bucket=自定义名` 保持一致)。
+
+- [ ] ```bash
+  B=resume-tailor-artifacts-762252289287
+  aws s3api create-bucket --bucket $B --region us-east-1
+  aws s3api put-public-access-block --bucket $B \
+    --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+  ```
+
 ## 2. SSM secrets(一次性,7 条;Stripe 的 4 条留到 §6)
 
 - [ ] Neon 控制台拿两条连接串:**pooled**(host 带 `-pooler`)与 **direct**:
@@ -76,10 +89,26 @@
       提交看 deduped 提示
 - [ ] CloudWatch 日志组 `/ecs/...` 两个都有正常输出(worker:`ready — waiting for jobs`)
 
-## 5. 日常更新部署
+## 5. 日常更新部署 & 开关机
 
-代码改完:`cd infra && npx cdk deploy -c domain=... -c zone=...`
-(镜像重新构建/推送、服务滚动更新,全自动;web 零停机 min100%/max200%。)
+**更新**:代码改完 `cd infra && npx cdk deploy -c domain=... -c zone=...`
+(镜像重建/推送、滚动更新全自动;web 零停机。)
+
+**开关机(按需上线模式)** —— 常驻状态(Neon 数据、S3 制品、SSM secrets、
+Route53 域名)全在 stack 外,随便拆:
+
+| 操作 | 命令 | 效果 / 月费 |
+|---|---|---|
+| 关机 | `npx cdk destroy` | 全拆,**$0**;数据无损 |
+| 开机 | `npx cdk deploy -c domain=... -c zone=...` | ~10 分钟可用(含证书重签几分钟) |
+| 半关(少用) | `aws ecs update-service --cluster <见输出> --service <web/worker> --desired-count 0` | 秒级停;但 ALB 继续走表 ≈ $16.5/月 |
+
+成本参考(**默认已是 Fargate Spot**,计算约 3 折):开机状态 ≈ **$25/月**
+(ALB $16.5 + Spot 计算 ~$8);`-c ondemand=1` 切回按需 ≈ $44/月。
+Spot 的代价:任务偶尔被回收——worker 无感(队列重投递 + 幂等,天生抗中断),
+web 会有几十秒 502 后自愈,beta 可接受。
+朋友要用 → 开机一条命令;不用 → destroy 归零,自己本地 `npm run dev` 照旧
+(本地连同一个 Neon,数据视图一致)。
 
 ## 6. Stripe(可选,启用计费时)
 
@@ -116,6 +145,12 @@
       `USER_MONTHLY_RUN_LIMIT: "30"` 再 deploy
 - [ ] Neon PITR 开启确认;(可选)本地 cron 定期 `npm run db:snapshot`
 - [ ] CloudWatch 两个日志组各建 `ERROR` metric filter + 告警邮箱
+- [ ] (可选)队列积压告警:worker 每 60s 打一行
+      `[worker] depth queued=N active=M`(`QUEUE_DEPTH_LOG_SEC` 调频率,0 关)。
+      日常 `aws logs tail /ecs/resume-tailor... --follow | grep depth` 肉眼看;
+      要告警就在 worker 日志组建 metric filter,pattern
+      `[..., queued_label, queued_val, ...]` 或简单点用
+      `%queued=[1-9][0-9]*%` 匹配非零积压 → 阈值告警
 - [ ] Gmail 集成不动(个人功能,consent screen 保持 Testing)
 
 ## 故障排查速查

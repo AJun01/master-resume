@@ -1,7 +1,10 @@
 import type PgBoss from "pg-boss";
 import { runTailorPipeline } from "../tailor/pipeline";
 import { runWithAbortSignal } from "../claude/client";
+import { sql } from "drizzle-orm";
+import { db } from "../db";
 import {
+  DEPTH_HEARTBEAT_SEC,
   FAIRNESS_DEFER_SEC,
   TAILOR_DLQ,
   TAILOR_QUEUE,
@@ -68,6 +71,34 @@ export async function registerWorkers(boss: PgBoss): Promise<void> {
   console.log(
     `[worker] listening: ${TAILOR_QUEUE} (concurrency ${WORKER_CONCURRENCY}), ${TAILOR_DLQ}`,
   );
+  startDepthHeartbeat();
+}
+
+/**
+ * Queue-depth heartbeat: one line per interval so backlog is visible in a
+ * plain `aws logs tail` (and greppable by a CloudWatch metric filter — the
+ * `depth` token + key=value shape are a stable contract; don't reword them).
+ * Best-effort: a failed poll logs nothing and tries again next tick.
+ */
+function startDepthHeartbeat(): void {
+  if (DEPTH_HEARTBEAT_SEC <= 0) return;
+  const tick = async () => {
+    try {
+      const res = (await db.execute(sql`
+        select
+          count(*) filter (where status = 'queued')::int as queued,
+          count(*) filter (where status = 'active')::int as active
+        from tailor_jobs
+      `)) as unknown as { rows?: Array<{ queued: number; active: number }> };
+      const { queued = 0, active = 0 } = res.rows?.[0] ?? {};
+      console.log(`[worker] depth queued=${queued} active=${active}`);
+    } catch {
+      /* next tick will try again */
+    }
+  };
+  void tick(); // first line immediately — doubles as a boot liveness signal
+  const t = setInterval(() => void tick(), DEPTH_HEARTBEAT_SEC * 1000);
+  t.unref(); // never keep a draining process alive just for the heartbeat
 }
 
 /**

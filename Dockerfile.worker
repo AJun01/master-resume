@@ -3,14 +3,20 @@
 # with NO load balancer. Runs the tailor pipeline; never renders PDFs, so no
 # chromium here. scripts/worker.mts sets PROCESS_ROLE=worker itself (direct DB
 # URL, own pool sizing, owns schema + pg-boss migrations on boot).
-# Build: docker build -f Dockerfile.worker -t resume-tailor-worker .
+#
+# Everything runs as the `node` user and every COPY re-owns to it — source
+# files on the host may carry restrictive modes (600), and a root-owned COPY
+# then makes them unreadable at runtime (EACCES). NODE_ENV=production is set
+# only AFTER `npm ci`: the worker executes TypeScript via tsx, which is a
+# devDependency and must not be pruned.
 
 FROM node:22-slim
 WORKDIR /app
-ENV PUPPETEER_SKIP_DOWNLOAD=1 NODE_ENV=production
-COPY package.json package-lock.json ./
-# Dev deps included on purpose: the worker runs TypeScript via tsx.
-RUN npm ci
-COPY . .
+RUN chown node:node /app
 USER node
+ENV PUPPETEER_SKIP_DOWNLOAD=1
+COPY --chown=node:node package.json package-lock.json ./
+RUN npm ci --include=dev
+COPY --chown=node:node . .
+ENV NODE_ENV=production
 CMD ["npx", "tsx", "scripts/worker.mts"]

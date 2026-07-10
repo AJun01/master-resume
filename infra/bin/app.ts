@@ -65,12 +65,16 @@ class ResumeTailorStack extends cdk.Stack {
     const concurrency =
       (this.node.tryGetContext("concurrency") as string | undefined) ?? "2";
 
-    // ---- Artifacts bucket -------------------------------------------------
-    const artifacts = new s3.Bucket(this, "Artifacts", {
-      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-      enforceSSL: true,
-      removalPolicy: cdk.RemovalPolicy.RETAIN, // resumes are user data
-    });
+    // ---- Artifacts bucket (EXTERNAL, like Neon + SSM) ----------------------
+    // The bucket outlives the stack on purpose: this stack is designed to be
+    // cdk-destroyed when idle ($0) and re-deployed when needed — user data
+    // (DB rows in Neon, resumes in this bucket, secrets in SSM) must survive
+    // every off/on cycle. Create it ONCE by hand (runbook §2); referenced by
+    // fixed name here (`-c bucket=...` to override).
+    const bucketName =
+      (this.node.tryGetContext("bucket") as string | undefined) ??
+      `resume-tailor-artifacts-${this.account}`;
+    const artifacts = s3.Bucket.fromBucketName(this, "Artifacts", bucketName);
 
     // ---- Network + cluster ------------------------------------------------
     // Public subnets only: no NAT gateway (~$32/mo saved); tasks get public
@@ -83,6 +87,15 @@ class ResumeTailorStack extends cdk.Stack {
       ],
     });
     const cluster = new ecs.Cluster(this, "Cluster", { vpc });
+    // FARGATE_SPOT ≈ 70% off compute. The worker is BUILT for interruption
+    // (pg-boss redelivery + idempotent writes + credits settle-on-success);
+    // a reclaimed web task means seconds of 502 until the replacement passes
+    // health checks — fine for a beta. `-c ondemand=1` to opt out.
+    cluster.enableFargateCapacityProviders();
+    const spot = this.node.tryGetContext("ondemand") !== "1";
+    const capacity = spot
+      ? [{ capacityProvider: "FARGATE_SPOT", weight: 1 }]
+      : [{ capacityProvider: "FARGATE", weight: 1 }];
 
     // ---- Secrets from SSM (put there once, by hand — never in code) -------
     // Memoized: web + worker reference the SAME parameter constructs.
@@ -165,6 +178,9 @@ class ResumeTailorStack extends cdk.Stack {
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
       minHealthyPercent: 0, // single worker: replace, don't double-run
       maxHealthyPercent: 100,
+      capacityProviderStrategies: capacity,
+      // Fast-fail bad deployments (minutes, not hours) and auto-rollback.
+      circuitBreaker: { rollback: true },
     });
 
     // ---- Web service behind an ALB ----------------------------------------
@@ -180,7 +196,9 @@ class ResumeTailorStack extends cdk.Stack {
           })
         : undefined;
 
-    const appUrl = domain ? `https://${domain}` : "http://PENDING-ALB-DNS";
+    // Without a domain the real URL is only known after the ALB exists; the
+    // token below resolves to the ALB DNS name at deploy time (staging).
+    let appUrl = domain ? `https://${domain}` : "";
 
     const web = new ecsPatterns.ApplicationLoadBalancedFargateService(
       this,
@@ -192,6 +210,8 @@ class ResumeTailorStack extends cdk.Stack {
         desiredCount: 1,
         minHealthyPercent: 100, // zero-downtime rolling deploys
         maxHealthyPercent: 200,
+        capacityProviderStrategies: capacity,
+        circuitBreaker: { rollback: true }, // fast-fail + auto-rollback
         assignPublicIp: true,
         taskSubnets: { subnetType: ec2.SubnetType.PUBLIC },
         publicLoadBalancer: true,
@@ -217,8 +237,7 @@ class ResumeTailorStack extends cdk.Stack {
             ...commonEnv,
             DB_AUTO_MIGRATE: "0", // worker owns all DDL
             DB_POOL_MAX: "3",
-            APP_URL: appUrl,
-            NEXTAUTH_URL: appUrl,
+            ...(appUrl ? { APP_URL: appUrl, NEXTAUTH_URL: appUrl } : {}),
           },
           secrets: {
             DATABASE_URL: ssmSecret("DATABASE_URL_POOLED"),
@@ -235,6 +254,14 @@ class ResumeTailorStack extends cdk.Stack {
       path: "/api/health",
       healthyHttpCodes: "200",
     });
+    // Staging (no domain): APP_URL/NEXTAUTH_URL = the ALB's real DNS name,
+    // resolvable only now that the LB construct exists.
+    if (!appUrl) {
+      appUrl = `http://${web.loadBalancer.loadBalancerDnsName}`;
+      const container = web.taskDefinition.defaultContainer;
+      container?.addEnvironment("APP_URL", appUrl);
+      container?.addEnvironment("NEXTAUTH_URL", appUrl);
+    }
     artifacts.grantReadWrite(web.taskDefinition.taskRole);
     // First deploy: let the worker come up (and run migrations) before the
     // web service starts health-checking against empty tables.
