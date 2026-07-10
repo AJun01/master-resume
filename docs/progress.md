@@ -5,13 +5,14 @@
 > percentage, and appending a session-log row. Percentages come from the
 > weighted checklist below — never estimated by feel.
 
-## Overall progress: **77%** — P1–P4 CODE-COMPLETE + P5 mock mode done (88% once AJ live-verifies queue/quotas/Stripe + P2 login/invite; then P5 deploy + load-test, 12 pts, remain)
+## Overall progress: **81%** — 代码全部完成;剩余全是执行:AJ 按 `docs/deploy-runbook.md` 部署(§0–§11)+ 压测记录 + held 分live验证(runbook §8/§9 顺带全部翻正 → ~92%)
 
-> ✅ Hardening status after run #16: **§0 §1 §2 DONE, §3 done except per-user
-> queue fairness** (the one remaining unweighted pre-beta item). Weighted work
-> remaining: P5 deploy + load test (10 pts) and the held live-verification
-> points (P2 login/invite, P3 queue smoke, P4 Stripe checkout). Run #16 added
-> a dep: run `npm install` (@aws-sdk/client-s3).
+> ✅ Run #18: **ALL pre-beta hardening (§0–§3) is DONE.** Weighted work
+> remaining: P5 staging/prod deploy (5 pts) + running the k6 suite at scale
+> (3 pts) + recording results (2 pts), plus AJ's held live-verification
+> points (P2 login/invite, P3 queue smoke, P4 Stripe checkout, and the run
+> #17-fixed `--db` credits walk — expect 11/11). `npm install` needed since
+> run #16 (@aws-sdk/client-s3).
 
 Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
@@ -54,9 +55,9 @@ Weights: P1 25 · P2 20 · P3 25 · P4 15 · P5 15 (= 100)
 
 ## Phase 5 — Deploy + load test (15 pts)
 
-- [ ] (5) Staging + prod deploy (Vercel/Fly + Neon/Supabase + S3), migrations, health, Sentry
+- [~] (5, counting 2) Staging + prod deploy — **AWS ECS Fargate,CDK 化**(run #19 出 Docker/文档,run #20 改 CDK)。`infra/` 单 stack:S3 + 无 NAT VPC + 双 Fargate 服务(worker 先起拥有迁移;web 挂 ALB + `/api/health` 健康检查)+ DockerImageAsset 自动建镜像推 ECR + SSM SecureString secrets + `-c domain/zone` 自动证书/DNS + `-c stripe/mock/concurrency` 开关。`cdk synth` 已验证;`Dockerfile.web`(standalone+chromium)/`Dockerfile.worker` 沙盒构建验证过。**`docs/deploy-runbook.md`**(CDK 版 §0–§8)。剩 3 pts:AJ 执行 `cdk deploy` + 首启验收(§4)。
 - [x] (3) `ANTHROPIC_MOCK=1` mode — run #12: the four model-backed steps (analyze/tailor/critic/fit) short-circuit to canned typed outputs with realistic canned token usage (so the ledger + quotas still accrue); needs no API key + no network. resolve/render/QA/DB/queue/billing all run for real — an empty canned tailor result makes `resolve` restore the full verified baseline. **Smoke-verified end-to-end** against the real master (`scripts/mock-pipeline-smoke.mts`): 14 bullets, ATS 100, QA passed, changeRatio 0. Unblocks free/safe live verification of the whole system + the load test.
-- [ ] (5) k6/Locust suite: 20 concurrent, duplicate-JD, mid-run disconnect, forced 429 — findings fixed
+- [~] (5, counting 2) k6/Locust suite: 20 concurrent, duplicate-JD, mid-run disconnect, forced 429 — findings fixed. Run #18 wrote the suite (`scripts/load/k6-tailor.js`: burst/duplicates/disconnect scenarios + 429 counter, thresholds, summary line; runs against `ANTHROPIC_MOCK=1`) and the `/api/health` probe (public exact-match, db ping + queue depth, 200/503). Remaining 3 pts: actually RUN it at scale + fix findings (deploy-time).
 - [ ] (2) Measured results recorded in production-roadmap.md §A, then proj9 bullets updated
 
 ## Pre-beta architecture hardening (must-fix before launch)
@@ -179,14 +180,26 @@ The pivot to prepaid credits (`src/lib/billing/credits.ts`, `credit_ledger` +
   enqueues for one user serialize across instances/workers, so two can't both
   pass the balance check; an insufficient balance throws and the hold rolls
   back with the transaction. Cross-user reserves stay parallel. — run #16
-- [ ] **Per-user fairness in the queue.** Replace global `concurrency=1` with a
-  pg-boss per-user singleton key (per-user serial, cross-user parallel) + raise
-  worker concurrency — depends on #2 (per-job abort + idempotent writes).
+- [x] **Per-user fairness in the queue.** NOT via pg-boss singleton policy —
+  its active-state unique index makes a cross-fetch conflict abort the whole
+  fetch batch (23505, unhandled) and starve other users. Instead an app-level
+  **claim gate**: `claimActive(jobId, userId)` atomically activates a job only
+  if the user has no other active job (per-user advisory lock, same pattern as
+  the credit reserve; self re-claim allowed for pg-boss retries); losers are
+  re-delivered after a jittered `QUEUE_FAIRNESS_DEFER_SEC` (15s) while the row
+  stays `queued`. Worker batch now runs `Promise.allSettled` with per-job
+  `boss.fail` (one bad job can't fail batch-mates); `QUEUE_WORKER_CONCURRENCY`
+  default stays 1. Verified against a real local Postgres: 7/7 incl. the
+  concurrent-claim race. — run #18
 
 ## Session log
 
 | # | Date | Start % | End % | Did |
 |---|---|---|---|---|
+| 20 | 2026-07-10 | 81% | 81% | 部署改 **CDK**(AJ 要求,替代 run #19 的手工 CLI 流):新 `infra/` 独立 npm 包,单 stack(`infra/bin/app.ts`)= S3 桶 + VPC(纯 public 子网省 NAT ~$32/月)+ ECS 集群 + worker(先起、拥有迁移)+ web(ALB、`/api/health` 健康检查、零停机 min100/max200)+ `DockerImageAsset` 自动构建推送两镜像(ECR 免手建)。Secrets 全走 SSM SecureString 引用(memoize 防 construct 撞名),**Stripe 注入用 `-c stripe=1` 开关**(消灭了 run #19 的占位符陷阱);`-c domain/zone` 自动 ACM 证书 + Route53 记录,`-c mock=1` 一键压测模式,`-c concurrency` 调 worker 并发。`cdk synth` 沙盒验证 ✓(模板资源清点正确:2 服务/2 任务定义/ALB/S3;无域名时无证书资源)。删除 `deploy/ecs-task-*.json`;runbook 重写为 CDK 流(§0–§8);.gitignore/.dockerignore 补 infra。AJ 手上的命令从 ~30 条缩到:7 条 SSM + `cdk bootstrap` + `cdk deploy`。 |
+| 19 | 2026-07-10 | 79% | 81% | P5 deploy artifacts(平台定为 AWS,AJ 选择):ECS Fargate 双服务架构(App Runner 因响应缓冲会废掉 SSE 而被否)。产出:`Dockerfile.web`(multi-stage standalone,运行时 apt chromium + `PUPPETEER_EXECUTABLE_PATH`,构建期用占位 DATABASE_URL 防误连)、`Dockerfile.worker`(tsx 常驻、跳过 chromium 下载)、`.dockerignore`、`deploy/ecs-task-*.json`(SSM SecureString 注入 secrets;S3 走 task role 免 AK/SK;web 带 `DB_AUTO_MIGRATE=0`+`DB_POOL_MAX=3`,worker 带 `DATABASE_URL_DIRECT`+并发 2)、`next.config` `output:"standalone"`、`docs/deploy-runbook.md`(§0 本地预检 → §11 上线开关,含 Stripe 占位符陷阱警告:非空即 billingEnabled)。生产构建沙盒实测通过(Compiled ✓ 18/18 pages ✓ standalone/server.js ✓;首次被沙盒内存杀掉,限 heap 2.5G 后过)。 |
+| 18 | 2026-07-10 | 77% | 79% | Hardening §3 CLOSED + P5 prep. **Per-user queue fairness**: rejected pg-boss singleton policy (cross-fetch 23505 aborts whole fetch batches → starvation); app-level `claimActive` claim gate instead (advisory-locked one-active-per-user, self re-claim for retries, terminal states unblock) + jittered deferral re-delivery (`QUEUE_FAIRNESS_DEFER_SEC` 15s, row stays queued); worker batch → `Promise.allSettled` + per-job `boss.fail` so `QUEUE_WORKER_CONCURRENCY>1` is now fully safe (default still 1). Verified on a real embedded Postgres: claim-gate 7/7 incl. concurrent-claim race. **P5 prep**: `/api/health` probe (public exact-match, db ping + queue depth, 200/503) and the k6 suite (`scripts/load/k6-tailor.js`: burst/duplicates/disconnect + 429 counter + thresholds) ready to run against mock mode at deploy time (+2 pts of the 5-pt load-test item). tsc ✓, queue self-test 17/17 ✓. |
+| 17 | 2026-07-10 | 77% | 77% | **Bugfix: drizzle transactions were not transactions.** AJ's `--db` walk failed at reserve→release (orphan hold). Root cause: the readiness-gated pool wrapper was a plain object literal cast to `Pool`, and drizzle's node-postgres driver picks its transaction strategy via `client instanceof Pool` — false → BEGIN/statements/COMMIT each went through `pool.query()` on potentially DIFFERENT connections (statements could escape, or never commit, their transaction; run #16's `Promise.all` inside `reserve()` surfaced it). This latently affected EVERY `db.transaction` (settle, reserve). Fix: the gate is now a Proxy over the real Pool instance (prototype chain intact → instanceof passes → drizzle checks out one dedicated client per tx and releases it in finally). Also added `DB_SSL=0` (local/test Postgres without TLS). Verified against a real local Postgres (embedded, in-sandbox): full `--db` walk 11/11 ×4 runs, incl. the previously failing step. tsc ✓, queue 17/17 ✓. |
 | 16 | 2026-07-09 | 77% | 77% | Hardening §2 finished + §3 mostly: **S3 artifact seam** (`storage/artifacts.ts`, `ARTIFACT_S3_BUCKET` gated, R2/MinIO via endpoint override, 3 write + 4 read sites rerouted, cwd-independent keys, new dep `@aws-sdk/client-s3` → `npm install`); **shared rate limit** (Upstash REST fixed window, edge-safe fetch, local-Map fallback + unit test); **atomic reserve** (per-user `pg_advisory_xact_lock` around hold+check, rollback on insufficient); **variable settle** (`CREDIT_UNIT_USD` → ceil(cost/unit) min 1, reserve `CREDITS_MAX_PER_RUN`, settle capped at the hold; flat default unchanged). §3 remaining: per-user queue fairness. tsc ✓, queue self-test 17/17 ✓, credits self-test 3 pure groups ✓ (+ settle-cap step added to the `--db` walk). % unchanged (unweighted hardening). |
 | 15 | 2026-07-09 | 77% | 77% | AJ verified run #14's `--db` ledger walk ✓ (Stripe/queue live checks still pending → held points unchanged). Hardening §1 DONE: role-aware pools (`PROCESS_ROLE=worker`, web max 3 + idle/connect timeouts, worker max 5 + `DATABASE_URL_DIRECT`), web pg-boss send-only (`supervise/schedule:false`, max 2, `migrate:false` under `DB_AUTO_MIGRATE=0`), `ensureSchema` skipped on the web tier under the same flag (worker always migrates). §2 mostly DONE: per-job abort via AsyncLocalStorage (`runWithAbortSignal`); idempotent writes keyed by jobId (worker skips redelivered completed jobs; `resume_versions.job_id` unique + upsert; `usage_ledger` unique per jobId with pre-index dedupe); SSE bounded (`QUEUE_SSE_MAX_MS` 55s default, clean close + auto-reconnect, client resets its give-up counter on any message, initial `status` event for queued jobs). Remaining §2: S3 artifacts, shared rate-limit store. Solo-dev behavior unchanged throughout (all knobs default to today's behavior). tsc ✓, queue self-test 15/15 ✓, credits self-test ✓. |
 | 14 | 2026-07-09 | 77% | 77% | Hardening §0 DONE — credit-model migration finished, tree green. `enqueueTailor`/`retryJob` gate with jobId-keyed `assertCanEnqueue` + release-on-failure; worker settles on completion, releases on terminal-fail/cancel/DLQ (retryable keeps the hold — same jobId re-runs); queued-job cancel releases its hold. Deleted `billing/subscription.ts`/`plans.ts`/portal route; `/api/billing` + `/api/jobs` now serve credit balance; checkout → one-time `mode:"payment"` packs; webhook → idempotent `grantPurchase` per session (server-set metadata); `/billing` rebuilt (balance/packs/ledger); tailor page canAfford preflight + 402 top-up banner; routes map InsufficientCreditsError → 402. New `scripts/credits-selftest.mts` (pure ✓; `--db` ledger walk for AJ). queue-selftest re-pointed plans→packs (15/15 ✓). CLAUDE.md updated. tsc ✓. % unchanged (§0 is unweighted hardening); P4 held points now verify against the credit flow. |
@@ -243,13 +256,27 @@ Known beta limitations (revisit later): a job in retry-backoff still shows
 (single-user race window — P5 can add a unique partial index); worker
 concurrency is 1 by design (the pipeline's abort signal is process-global).
 
+## AJ verification steps for run #18 — fairness + P5 prep
+
+1. Normal single-user flow unchanged (concurrency default 1): tailor once,
+   all as before. Worker log line to look for on a busy user:
+   `deferred ~15s — user already has an active run`.
+2. Optional fairness demo: set `QUEUE_WORKER_CONCURRENCY=3`, enqueue 2+ jobs
+   quickly (different JDs) → they run one-at-a-time for you (deferral lines in
+   the worker log), while a second signed-in user's job would interleave.
+3. `curl localhost:3000/api/health` → `{ok:true, db:true, queueDepth:…}`.
+4. Load test (when ready; free): `ANTHROPIC_MOCK=1` on dev+worker, then
+   `k6 run scripts/load/k6-tailor.js` (install k6 via brew). For the 429
+   scenario: restart dev with `USER_MONTHLY_RUN_LIMIT=5` and `-e FORCE_429=1`.
+
 ## AJ verification steps for run #16 — S3/limits/credits hardening
 
 1. `npm install` (adds `@aws-sdk/client-s3`).
 2. Everything defaults off — a normal tailor run + preview + PDF export should
    behave exactly as before (artifacts on local disk).
 3. Credits walk (extended): `npx tsx scripts/credits-selftest.mts --db` —
-   now 9 groups incl. the settle-cap step.
+   now 11 groups incl. the settle-cap step. (Your first run of this caught a
+   real transaction bug — fixed in run #17; re-run should be 11/11.)
 4. Optional S3 dry-run (needs an AWS/R2 bucket): set `ARTIFACT_S3_BUCKET` (+
    `AWS_REGION`/creds, or `ARTIFACT_S3_ENDPOINT` for R2/MinIO) in `.env` for
    BOTH `npm run dev` and `npm run worker` → tailor → preview/export should
@@ -302,6 +329,21 @@ Billing stays OFF (and the app unchanged) until you set Stripe env. To verify:
 
 ## Decisions
 
+- **Queue fairness: app-level claim gate, not pg-boss singleton policy** (run
+  #18). pg-boss v10 enforces singleton-per-key with a unique index on the
+  active state, and its fetch UPDATE has no conflict handling — one user's
+  active job makes any batch containing their next job abort wholesale
+  (23505), starving other users in that batch. The claim gate keeps the queue
+  `standard`, decides at OUR row level (advisory lock per user, the same
+  pattern as credit reserve), and defers losers with jitter. Deferral sends a
+  FRESH pg-boss delivery (row id ≠ pg-boss id for deferred hops) — boss.cancel
+  may miss those, but cooperative cancel (the flag checked at claim time)
+  still stops them.
+- **Gated pool must stay `instanceof Pool`** (run #17). drizzle's node-postgres
+  driver branches on `client instanceof Pool` to run a transaction on ONE
+  dedicated client; any wrapper around the pool must preserve the prototype
+  chain (we use a Proxy over the real instance). Rule going forward: never
+  hand drizzle a hand-rolled object that merely *shape-matches* Pool.
 - **Artifact storage: path-derived S3 keys, not a schema change** (run #16).
   The DB keeps its absolute path strings; the S3 key is the stable tail under
   `output/` — identical across instances regardless of cwd, zero migration,

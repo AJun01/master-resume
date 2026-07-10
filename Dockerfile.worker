@@ -1,0 +1,16 @@
+# syntax=docker/dockerfile:1
+# Queue worker (long-lived `npm run worker`) — roadmap P5, ECS Fargate service
+# with NO load balancer. Runs the tailor pipeline; never renders PDFs, so no
+# chromium here. scripts/worker.mts sets PROCESS_ROLE=worker itself (direct DB
+# URL, own pool sizing, owns schema + pg-boss migrations on boot).
+# Build: docker build -f Dockerfile.worker -t resume-tailor-worker .
+
+FROM node:22-slim
+WORKDIR /app
+ENV PUPPETEER_SKIP_DOWNLOAD=1 NODE_ENV=production
+COPY package.json package-lock.json ./
+# Dev deps included on purpose: the worker runs TypeScript via tsx.
+RUN npm ci
+COPY . .
+USER node
+CMD ["npx", "tsx", "scripts/worker.mts"]

@@ -32,9 +32,15 @@ export const RETRY_BACKOFF = process.env.QUEUE_RETRY_BACKOFF !== "0";
  */
 export const JOB_EXPIRE_SEC = num(process.env.QUEUE_JOB_EXPIRE_SEC, 1200);
 
-/** One tailor run at a time per worker — preserves the pre-queue invariant and
- * keeps Anthropic token burn / rate-limit exposure bounded for the beta. */
+/** Jobs processed in parallel per worker. Default 1 = the pre-queue invariant
+ * (bounded Anthropic burn). Raising it is safe since hardening §2/§3: aborts
+ * are per-job, writes are idempotent per jobId, and the per-user claim gate
+ * keeps one user's runs serial while different users run in parallel. */
 export const WORKER_CONCURRENCY = num(process.env.QUEUE_WORKER_CONCURRENCY, 1);
+
+/** How long a job waits before re-delivery when its user already has an
+ * active run (per-user fairness deferral, hardening §3). Jittered +0–50%. */
+export const FAIRNESS_DEFER_SEC = num(process.env.QUEUE_FAIRNESS_DEFER_SEC, 15);
 
 /** How often the worker persists a heartbeat / the SSE route re-reads the row. */
 export const SSE_POLL_MS = num(process.env.QUEUE_SSE_POLL_MS, 600);

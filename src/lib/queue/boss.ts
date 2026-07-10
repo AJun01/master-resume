@@ -2,6 +2,7 @@ import PgBoss from "pg-boss";
 import {
   isWorkerProcess,
   pgConnectionString,
+  poolSsl,
   shouldRunMigrations,
 } from "../db/conn";
 import {
@@ -41,8 +42,8 @@ export async function getBoss(): Promise<PgBoss> {
     const supervised = isWorkerProcess();
     const boss = new PgBoss({
       connectionString: pgConnectionString(),
-      // Neon requires TLS; match the app pool (db/index.ts).
-      ssl: { rejectUnauthorized: false },
+      // Neon requires TLS; match the app pool (db/index.ts). DB_SSL=0 → off.
+      ssl: poolSsl(),
       // Keep pg-boss's pool small — it runs alongside the app's own pg Pool.
       // The send-only web instance needs even less than the worker.
       max: supervised ? 4 : 2,

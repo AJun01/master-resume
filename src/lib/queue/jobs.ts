@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "../db";
 import { jobDeadLetter, tailorJobs, type TailorJob } from "../db/schema";
 import { newId } from "../util/id";
@@ -158,18 +158,69 @@ export async function listDeadLetter(userId: string) {
 // Worker-side state transitions (trusted; keyed by jobId only)
 // ---------------------------------------------------------------------------
 
-/** Mark a job active and count the attempt (pg-boss re-invokes on retry). */
-export async function markActive(jobId: string): Promise<void> {
-  const row = await getJobById(jobId);
-  await db
-    .update(tailorJobs)
-    .set({
-      status: "active",
-      attempts: (row?.attempts ?? 0) + 1,
-      startedAt: row?.startedAt ?? new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(tailorJobs.id, jobId));
+/**
+ * Per-user fairness claim (hardening §3): atomically mark a job active ONLY
+ * if its user has no OTHER active job. Runs inside a transaction holding the
+ * same per-user advisory lock the credit reserve uses, so two workers can't
+ * both pass the not-exists check. Re-claiming the SAME job (a pg-boss retry
+ * re-invoking an already-active row) always succeeds — only sibling jobs
+ * block. Returns false → the caller defers the job instead of running it.
+ */
+export async function claimActive(
+  jobId: string,
+  userId: string,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${"claim:" + userId}))`,
+    );
+    const [sibling] = await tx
+      .select({ id: tailorJobs.id })
+      .from(tailorJobs)
+      .where(
+        and(
+          eq(tailorJobs.userId, userId),
+          eq(tailorJobs.status, "active"),
+          ne(tailorJobs.id, jobId),
+        ),
+      )
+      .limit(1);
+    if (sibling) return false;
+    const row = await getJobById(jobId);
+    await tx
+      .update(tailorJobs)
+      .set({
+        status: "active",
+        attempts: (row?.attempts ?? 0) + 1,
+        startedAt: row?.startedAt ?? new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(tailorJobs.id, jobId));
+    return true;
+  });
+}
+
+/**
+ * Put a job back in the queue with a delay (per-user fairness deferral): the
+ * pg-boss delivery is consumed, so hand pg-boss a FRESH delivery (new pg-boss
+ * id, same payload) that fires after `delaySec` + jitter. Our tailor_jobs row
+ * stays `queued` and authoritative; cooperative cancel still works because
+ * runOne re-checks the flag when the deferred delivery arrives.
+ */
+export async function deferJob(
+  jobId: string,
+  delaySec: number,
+): Promise<void> {
+  const boss = await getBoss();
+  const jitter = Math.floor(Math.random() * delaySec * 0.5);
+  const data: TailorJobData = { jobId };
+  await boss.send(TAILOR_QUEUE, data, {
+    startAfter: delaySec + jitter,
+    retryLimit: RETRY_LIMIT,
+    retryDelay: RETRY_DELAY_SEC,
+    retryBackoff: RETRY_BACKOFF,
+    expireInSeconds: JOB_EXPIRE_SEC,
+  });
 }
 
 export async function saveProgress(

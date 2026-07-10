@@ -1,0 +1,16 @@
+node_modules
+.next
+.git
+data
+output
+profile
+.env*
+!.env.example
+!.env.local.example
+docs
+eval
+*.md
+Dockerfile*
+deploy
+infra
+cdk.out

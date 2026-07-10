@@ -6,6 +6,7 @@ import {
   pgConnectionString,
   poolConnectTimeoutMs,
   poolIdleTimeoutMs,
+  poolSsl,
   shouldRunMigrations,
 } from "./conn";
 
@@ -36,7 +37,7 @@ function initDb(): DrizzleDb {
     max: appPoolMax(),
     idleTimeoutMillis: poolIdleTimeoutMs(),
     connectionTimeoutMillis: poolConnectTimeoutMs(),
-    ssl: { rejectUnauthorized: false },
+    ssl: poolSsl(),
   });
   // Idempotent schema creation once per process — unless this tier opted out
   // (`DB_AUTO_MIGRATE=0` on serverless web: the worker/deploy step owns DDL,
@@ -51,18 +52,35 @@ function initDb(): DrizzleDb {
   // Gate every query behind schema readiness so a cold boot's first query
   // can never race table creation (sqlite's synchronous boot made this free;
   // Postgres needs the explicit latch).
-  const gated = {
-    query: async (...args: unknown[]) => {
-      await _ready;
-      return (pool.query as (...a: unknown[]) => unknown)(...args);
+  //
+  // MUST be a Proxy over the real Pool instance — drizzle's node-postgres
+  // driver decides how to run `db.transaction` with `client instanceof Pool`:
+  // instanceof → it checks out ONE dedicated client for BEGIN…COMMIT (and
+  // releases it in finally); otherwise it pushes each statement through
+  // `.query()`, where a pool can land BEGIN, the statements, and COMMIT on
+  // DIFFERENT connections — statements silently escape (or never commit) the
+  // transaction. A plain object literal cast to Pool failed exactly that way
+  // (caught by the credits `--db` walk: an uncommitted hold insert surfaced
+  // after its release). A Proxy keeps the Pool prototype chain, so
+  // `instanceof` passes and transactions are real.
+  const gated = new Proxy(pool, {
+    get(target, prop) {
+      if (prop === "query") {
+        return async (...args: unknown[]) => {
+          await _ready;
+          return (target.query as (...a: unknown[]) => unknown)(...args);
+        };
+      }
+      if (prop === "connect") {
+        return async () => {
+          await _ready;
+          return target.connect();
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
     },
-    connect: async () => {
-      await _ready;
-      return pool.connect();
-    },
-    end: () => pool.end(),
-    on: pool.on.bind(pool),
-  } as unknown as Pool;
+  });
   _db = drizzle(gated, { schema });
   return _db;
 }

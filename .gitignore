@@ -39,3 +39,7 @@ yarn-error.log*
 
 # personal content (never committed — see profile.example/)
 /profile/
+
+# CDK (infra/)
+infra/node_modules
+infra/cdk.out

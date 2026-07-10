@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Self-contained server bundle for the Docker/ECS deploy (roadmap P5);
+  // no effect on `next dev` / `next start` workflows.
+  output: "standalone",
   serverExternalPackages: ["better-sqlite3", "puppeteer"],
   webpack: (config, { dev }) => {
     if (dev) {

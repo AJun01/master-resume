@@ -76,6 +76,12 @@ export function poolConnectTimeoutMs(): number {
   return num(process.env.DB_CONNECT_TIMEOUT_MS, 10_000);
 }
 
+/** TLS for the DB connection. Default: encrypt without cert verification
+ * (Neon). `DB_SSL=0` disables TLS entirely — local/test Postgres. */
+export function poolSsl(): false | { rejectUnauthorized: false } {
+  return process.env.DB_SSL === "0" ? false : { rejectUnauthorized: false };
+}
+
 /**
  * Should THIS process run schema DDL (ensureSchema + pg-boss migrations)?
  * The worker always may (it owns migrations in a deployment); the web tier

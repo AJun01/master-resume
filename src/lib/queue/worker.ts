@@ -2,6 +2,7 @@ import type PgBoss from "pg-boss";
 import { runTailorPipeline } from "../tailor/pipeline";
 import { runWithAbortSignal } from "../claude/client";
 import {
+  FAIRNESS_DEFER_SEC,
   TAILOR_DLQ,
   TAILOR_QUEUE,
   WORKER_CONCURRENCY,
@@ -9,9 +10,10 @@ import {
   isRetryableError,
 } from "./config";
 import {
+  claimActive,
+  deferJob,
   getJobById,
   isCancelRequested,
-  markActive,
   markCancelled,
   markCompleted,
   markFailed,
@@ -34,7 +36,24 @@ export async function registerWorkers(boss: PgBoss): Promise<void> {
     TAILOR_QUEUE,
     { batchSize: WORKER_CONCURRENCY },
     async (jobs) => {
-      for (const job of jobs) await runOne(job.data.jobId);
+      // Concurrent batch (hardening §3): safe because aborts are per-job
+      // (AsyncLocalStorage), writes are idempotent per jobId, and claimActive
+      // keeps any one user serial. Failures are failed INDIVIDUALLY via
+      // boss.fail so one retryable job doesn't fail its batch-mates; jobs we
+      // don't touch are auto-completed when this handler resolves.
+      const results = await Promise.allSettled(
+        jobs.map((job) => runOne(job.data.jobId)),
+      );
+      for (let i = 0; i < results.length; i++) {
+        const r = results[i];
+        if (r.status === "rejected") {
+          const msg =
+            r.reason instanceof Error ? r.reason.message : String(r.reason);
+          // Applies the queue's retry/backoff/dead-letter policy to this
+          // delivery only.
+          await boss.fail(TAILOR_QUEUE, jobs[i].id, { message: msg });
+        }
+      }
     },
   );
 
@@ -75,7 +94,17 @@ async function runOne(jobId: string): Promise<void> {
     return;
   }
 
-  await markActive(jobId);
+  // Per-user fairness (hardening §3): one active run per user. Losing the
+  // claim is not an error — the job is re-delivered after a jittered delay
+  // and stays `queued` (authoritative row) meanwhile.
+  const claimed = await claimActive(jobId, row.userId);
+  if (!claimed) {
+    await deferJob(jobId, FAIRNESS_DEFER_SEC);
+    console.log(
+      `[worker] ${jobId} deferred ~${FAIRNESS_DEFER_SEC}s — user already has an active run`,
+    );
+    return;
+  }
   const input = row.input as TailorJobInput;
   // Per-job abort (hardening §2): the signal is scoped to THIS job's async
   // subtree via runWithAbortSignal, so concurrent jobs can't abort each other.

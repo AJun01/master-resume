@@ -44,6 +44,9 @@ export default async function middleware(
   // called by Stripe's servers — it must stay public even when auth is on.
   if (pathname === "/api/billing/webhook") return NextResponse.next();
 
+  // Load-balancer probe (roadmap P5): public, information-poor by design.
+  if (pathname === "/api/health") return NextResponse.next();
+
   // Layer 2: solo-dev pass-through.
   if (!authEnabled()) return NextResponse.next();
 

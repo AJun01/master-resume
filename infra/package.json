@@ -1,0 +1,20 @@
+{
+  "name": "resume-tailor-infra",
+  "private": true,
+  "version": "1.0.0",
+  "description": "AWS CDK stack for Resume Tailor (roadmap P5): S3 artifacts + ECS Fargate web/worker + ALB. See docs/deploy-runbook.md.",
+  "scripts": {
+    "cdk": "cdk",
+    "synth": "cdk synth",
+    "deploy": "cdk deploy",
+    "diff": "cdk diff",
+    "destroy": "cdk destroy"
+  },
+  "devDependencies": {
+    "aws-cdk": "^2.1000.0",
+    "aws-cdk-lib": "^2.170.0",
+    "constructs": "^10.3.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.6.0"
+  }
+}

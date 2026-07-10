@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+# Web tier (Next.js standalone) — roadmap P5, ECS Fargate behind an ALB.
+# PDF export runs puppeteer IN THIS TIER, so the runtime image ships a system
+# chromium (PUPPETEER_EXECUTABLE_PATH below; launch args already pass
+# --no-sandbox). Build: docker build -f Dockerfile.web -t resume-tailor-web .
+
+FROM node:22-slim AS deps
+WORKDIR /app
+# Skip puppeteer's ~150MB browser download — the runtime uses apt chromium.
+ENV PUPPETEER_SKIP_DOWNLOAD=1
+COPY package.json package-lock.json ./
+RUN npm ci
+
+FROM node:22-slim AS build
+WORKDIR /app
+ENV PUPPETEER_SKIP_DOWNLOAD=1 NEXT_TELEMETRY_DISABLED=1
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+# The build must never talk to a real database: every db-backed page/route is
+# dynamic. The placeholder makes any accidental build-time connection fail
+# loudly instead of silently hitting prod.
+RUN DATABASE_URL="postgres://build:build@127.0.0.1:5432/build" npm run build
+
+FROM node:22-slim AS run
+WORKDIR /app
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+     chromium fonts-liberation fonts-noto-cjk ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+COPY --from=build --chown=node:node /app/public ./public
+USER node
+EXPOSE 3000
+CMD ["node", "server.js"]
