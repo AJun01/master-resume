@@ -326,6 +326,70 @@ async function ensureSchema(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS ch_user_idx ON credit_holds (user_id);
 
+    CREATE TABLE IF NOT EXISTS lead_sources (
+      id TEXT PRIMARY KEY,
+      company TEXT NOT NULL,
+      ats_type TEXT NOT NULL,
+      token TEXT NOT NULL,
+      enabled BOOLEAN NOT NULL DEFAULT true,
+      last_ok_at TIMESTAMPTZ,
+      consecutive_failures INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS ls_ats_token_unique ON lead_sources (ats_type, token);
+
+    CREATE TABLE IF NOT EXISTS job_leads (
+      id TEXT PRIMARY KEY,
+      source_kind TEXT NOT NULL,
+      source_id TEXT,
+      external_id TEXT NOT NULL,
+      company TEXT NOT NULL,
+      title TEXT NOT NULL,
+      locations JSONB,
+      remote BOOLEAN,
+      url TEXT NOT NULL,
+      jd_text TEXT,
+      jd_complete BOOLEAN NOT NULL DEFAULT false,
+      posted_at_claim TIMESTAMPTZ,
+      first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      closed_at TIMESTAMPTZ,
+      canonical_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS jl_source_external_unique ON job_leads (source_kind, external_id);
+    CREATE INDEX IF NOT EXISTS jl_canonical_idx ON job_leads (canonical_hash);
+    CREATE INDEX IF NOT EXISTS jl_first_seen_idx ON job_leads (first_seen_at);
+
+    CREATE TABLE IF NOT EXISTS lead_scores (
+      lead_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      lexical_score REAL NOT NULL DEFAULT 0,
+      llm_score REAL,
+      reasons JSONB,
+      status TEXT NOT NULL DEFAULT 'new',
+      application_id TEXT,
+      batch_date TEXT NOT NULL,
+      rank INTEGER,
+      scored_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS lsc_lead_user_unique ON lead_scores (lead_id, user_id);
+    CREATE INDEX IF NOT EXISTS lsc_user_batch_idx ON lead_scores (user_id, batch_date);
+
+    CREATE TABLE IF NOT EXISTS lead_batches (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      batch_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      progress TEXT,
+      error TEXT,
+      leads_found INTEGER,
+      leads_picked INTEGER,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      finished_at TIMESTAMPTZ
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS lb_user_date_unique ON lead_batches (user_id, batch_date);
+
     INSERT INTO users (id, name) VALUES ('user_local', 'Local User')
       ON CONFLICT (id) DO NOTHING;
     UPDATE applications SET user_id = 'user_local' WHERE user_id IS NULL;

@@ -26,6 +26,8 @@ import {
 } from "./jobs";
 import { recordUsage } from "./quota";
 import { creditsForRun, release, settle } from "../billing/credits";
+import { LEADS_QUEUE } from "../leads/config";
+import { markBatchFailed, runLeadsRefresh } from "../leads/refresh";
 import type { TailorJobData, TailorJobInput, TailorJobResult } from "./types";
 
 /**
@@ -67,6 +69,25 @@ export async function registerWorkers(boss: PgBoss): Promise<void> {
       await moveToDeadLetter(job.data.jobId, TAILOR_QUEUE);
     }
   });
+
+  // Job-leads daily refresh (independent queue; failures are terminal — the
+  // batch row carries the error and the user just presses refresh again).
+  await boss.work<{ batchId: string; userId: string }>(
+    LEADS_QUEUE,
+    async (jobs) => {
+      for (const job of jobs) {
+        const { batchId, userId } = job.data;
+        try {
+          await runLeadsRefresh(batchId, userId);
+          console.log(`[worker] leads batch ${batchId} completed`);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          await markBatchFailed(batchId, msg).catch(() => {});
+          console.error(`[worker] leads batch ${batchId} failed: ${msg}`);
+        }
+      }
+    },
+  );
 
   console.log(
     `[worker] listening: ${TAILOR_QUEUE} (concurrency ${WORKER_CONCURRENCY}), ${TAILOR_DLQ}`,

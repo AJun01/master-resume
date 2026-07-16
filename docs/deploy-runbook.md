@@ -165,3 +165,4 @@ web 会有几十秒 502 后自愈,beta 可接受。
 | SSE 频繁断 | 正常(55s 有界重连);报错才查 ALB idle timeout(默认 60s,勿调低) |
 | S3 AccessDenied | task role 权限由 CDK 授,一般是桶名被手改过;`cdk diff` 看漂移 |
 | 证书一直 pending | Route53 zone 是否真的托管该域名(NS 记录生效了吗) |
+| destroy 报 capacity provider in use / DELETE_FAILED | 等 1-2 分钟服务排水完,`aws cloudformation delete-stack --stack-name ResumeTailor` 重试;还卡就加 `--retain-resources Cluster3DA9CCBA`(纯配置资源,无实体无费用)。删完用 `aws elbv2 describe-load-balancers` + `aws ecs list-clusters` 确认全空。(2026-07-10 起的新栈已内建删除顺序修复,一般不会再遇到) |

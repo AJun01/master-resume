@@ -267,6 +267,28 @@ class ResumeTailorStack extends cdk.Stack {
     // web service starts health-checking against empty tables.
     web.service.node.addDependency(worker);
 
+    // Deletion-order fix (aws-cdk#19275): CloudFormation otherwise deletes the
+    // cluster's CapacityProviderAssociations in parallel with the still-
+    // draining services → "capacity provider is in use", which strands both
+    // deploy rollbacks and cdk destroy. An explicit service → associations
+    // dependency makes CFN delete services FIRST (and create associations
+    // first on the way up, also correct). The associations resource is itself
+    // created by a CDK-internal Aspect during synthesis, so it does not exist
+    // yet at construction time — wire the dependency from our own Aspect that
+    // runs after it (priority > the internal mutating aspect under both the
+    // legacy [32333] and flagged [200] priority regimes).
+    cdk.Aspects.of(this).add(
+      {
+        visit: (node) => {
+          if (node instanceof ecs.CfnClusterCapacityProviderAssociations) {
+            (worker.node.defaultChild as ecs.CfnService).addDependency(node);
+            (web.service.node.defaultChild as ecs.CfnService).addDependency(node);
+          }
+        },
+      },
+      { priority: 40000 },
+    );
+
     // ---- Outputs -----------------------------------------------------------
     new cdk.CfnOutput(this, "AlbUrl", {
       value: `http://${web.loadBalancer.loadBalancerDnsName}`,

@@ -13,6 +13,7 @@ import {
   TAILOR_DLQ,
   TAILOR_QUEUE,
 } from "./config";
+import { LEADS_QUEUE } from "../leads/config";
 
 /**
  * pg-boss singleton (roadmap P3). Both processes that touch the queue —
@@ -99,6 +100,13 @@ async function ensureQueues(boss: PgBoss): Promise<void> {
     retryBackoff: RETRY_BACKOFF,
     expireInSeconds: JOB_EXPIRE_SEC,
     deadLetter: TAILOR_DLQ,
+  });
+  // Job-leads daily refresh (button-triggered). Separate queue so a slow
+  // fetch round can't block paid tailor runs; no auto-retry (user retries).
+  await ensure(LEADS_QUEUE, {
+    name: LEADS_QUEUE,
+    retryLimit: 0,
+    expireInSeconds: 900,
   });
 }
 

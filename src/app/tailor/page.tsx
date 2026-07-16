@@ -137,6 +137,29 @@ export default function TailorPage() {
     };
   }, [startStream]);
 
+  // Leads handoff: /tailor?lead=<id> prefills JD/company/title from a picked
+  // lead (window.location avoids the useSearchParams Suspense requirement).
+  const leadIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const leadId = new URLSearchParams(window.location.search).get("lead");
+    if (!leadId) return;
+    leadIdRef.current = leadId;
+    fetch(`/api/leads/${encodeURIComponent(leadId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d?.jdText) return;
+        setJdText(d.jdText);
+        setCompany(d.company ?? "");
+        setRoleTitle(d.title ?? "");
+        void fetch(`/api/leads/${encodeURIComponent(leadId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "viewed" }),
+        });
+      })
+      .catch(() => {});
+  }, []);
+
   // Credit preflight (credit model): warn before the user pastes a JD and
   // submits into a 402. Purely advisory — the enqueue route re-checks.
   useEffect(() => {
@@ -179,6 +202,14 @@ export default function TailorPage() {
       const id = data.jobId as string;
       setJobId(id);
       setActiveStep(0);
+      // Close the leads loop: mark the source lead as tailored.
+      if (leadIdRef.current) {
+        void fetch(`/api/leads/${encodeURIComponent(leadIdRef.current)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "tailored" }),
+        });
+      }
       if (data.deduped) {
         setNotice(
           "This job description + resume was already tailored — showing the existing run.",

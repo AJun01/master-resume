@@ -376,6 +376,118 @@ export const creditHolds = pgTable(
   (t) => ({ userIdx: index("ch_user_idx").on(t.userId) }),
 );
 
+/**
+ * Job-leads module (docs/job-feed-research.md §5.3). Daily button-triggered
+ * batch: fetch from ATS/aggregator sources → dedupe → score → pick top-N.
+ */
+
+/** Registry of ATS boards we pull directly (token discovered per company). */
+export const leadSources = pgTable(
+  "lead_sources",
+  {
+    id: text("id").primaryKey(),
+    company: text("company").notNull(),
+    /** greenhouse | lever | ashby */
+    atsType: text("ats_type").notNull(),
+    token: text("token").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    lastOkAt: ts("last_ok_at"),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    atsTokenUnique: uniqueIndex("ls_ats_token_unique").on(t.atsType, t.token),
+  }),
+);
+
+/** Global dedupe memory: EVERY posting ever seen (not just picked ones) —
+ * yesterday's #21-50 must not resurface as "new" today. */
+export const jobLeads = pgTable(
+  "job_leads",
+  {
+    id: text("id").primaryKey(),
+    /** ats_greenhouse | ats_lever | ats_ashby | jsearch | adzuna */
+    sourceKind: text("source_kind").notNull(),
+    sourceId: text("source_id"),
+    externalId: text("external_id").notNull(),
+    company: text("company").notNull(),
+    title: text("title").notNull(),
+    locations: jsonb("locations").$type<string[]>(),
+    remote: boolean("remote"),
+    url: text("url").notNull(),
+    jdText: text("jd_text"),
+    /** aggregator snippets are truncated → one-click tailor only when true. */
+    jdComplete: boolean("jd_complete").notNull().default(false),
+    /** upstream's claim (updated_at / createdAt / posted) — reference only;
+     * "new" is decided by OUR first_seen_at (see research doc §5.1). */
+    postedAtClaim: ts("posted_at_claim"),
+    firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+    closedAt: ts("closed_at"),
+    /** normalize(company+title+firstLocation) — cross-source merge key. */
+    canonicalHash: text("canonical_hash").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    srcExtUnique: uniqueIndex("jl_source_external_unique").on(
+      t.sourceKind,
+      t.externalId,
+    ),
+    canonicalIdx: index("jl_canonical_idx").on(t.canonicalHash),
+    firstSeenIdx: index("jl_first_seen_idx").on(t.firstSeenAt),
+  }),
+);
+
+/** Per-user scoring + pick state (leads are global, fit is personal). */
+export const leadScores = pgTable(
+  "lead_scores",
+  {
+    leadId: text("lead_id").notNull(),
+    userId: text("user_id").notNull(),
+    lexicalScore: real("lexical_score").notNull().default(0),
+    llmScore: real("llm_score"),
+    reasons: jsonb("reasons").$type<string[]>(),
+    /** new | viewed | dismissed | tailored */
+    status: text("status").notNull().default("new"),
+    applicationId: text("application_id"),
+    /** YYYY-MM-DD of the batch that scored this lead. */
+    batchDate: text("batch_date").notNull(),
+    /** 1..N when picked into the day's shortlist; null = scored but not picked. */
+    rank: integer("rank"),
+    scoredAt: ts("scored_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: uniqueIndex("lsc_lead_user_unique").on(t.leadId, t.userId),
+    userBatchIdx: index("lsc_user_batch_idx").on(t.userId, t.batchDate),
+  }),
+);
+
+/** One row per user per day: refresh-job state the UI polls. */
+export const leadBatches = pgTable(
+  "lead_batches",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    batchDate: text("batch_date").notNull(),
+    /** queued | active | completed | failed */
+    status: text("status").notNull().default("queued"),
+    progress: text("progress"),
+    error: text("error"),
+    leadsFound: integer("leads_found"),
+    leadsPicked: integer("leads_picked"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    finishedAt: ts("finished_at"),
+  },
+  (t) => ({
+    userDateUnique: uniqueIndex("lb_user_date_unique").on(t.userId, t.batchDate),
+  }),
+);
+
+export type LeadSource = typeof leadSources.$inferSelect;
+export type JobLead = typeof jobLeads.$inferSelect;
+export type LeadScore = typeof leadScores.$inferSelect;
+export type LeadBatch = typeof leadBatches.$inferSelect;
+
 export type User = typeof users.$inferSelect;
 export type UsageLedgerRow = typeof usageLedger.$inferSelect;
 export type CreditLedgerRow = typeof creditLedger.$inferSelect;
