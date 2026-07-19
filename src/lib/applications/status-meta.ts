@@ -26,6 +26,24 @@ export const APPLICATION_STATUSES = [
 
 export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 
+/**
+ * Application variants. `tailored`/`baseline` feed the lift analytics;
+ * `manual` marks applications recorded by hand (sandbox-edited resumes sent
+ * outside the tailor pipeline) — excluded from lift math on purpose, since
+ * they are neither the treatment nor the control group.
+ */
+export const APPLICATION_VARIANTS = ["tailored", "baseline", "manual"] as const;
+export type ApplicationVariant = (typeof APPLICATION_VARIANTS)[number];
+
+export const VARIANT_META: Record<
+  ApplicationVariant,
+  { label: string; badgeClass: string }
+> = {
+  tailored: { label: "Tailored", badgeClass: "bg-accent/10 text-accent" },
+  baseline: { label: "Baseline", badgeClass: "bg-canvas text-muted" },
+  manual: { label: "Manual", badgeClass: "bg-amber-500/15 text-amber-600" },
+};
+
 /** Terminal (closed) statuses. */
 export const TERMINAL_STATUSES: ApplicationStatus[] = [
   "rejected",

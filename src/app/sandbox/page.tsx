@@ -22,6 +22,13 @@ export default function SandboxPage() {
   /** null = live preview; filename = that version's PDF in the right pane. */
   const [viewing, setViewing] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  /** print-preview awaiting confirmation (blob kept so save = same bytes). */
+  const [preview, setPreview] = useState<{
+    url: string;
+    blob: Blob;
+    pages: number;
+    file: string;
+  } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +84,11 @@ export default function SandboxPage() {
     } catch {
       /* ignore */
     }
+    // Editing invalidates a pending print preview (it no longer matches).
+    if (preview) {
+      URL.revokeObjectURL(preview.url);
+      setPreview(null);
+    }
     setViewing(null); // typing returns you to the live pane
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
@@ -119,6 +131,7 @@ export default function SandboxPage() {
     }
   }
 
+  /** Phase 1: render a preview PDF (nothing written to disk yet). */
   async function print() {
     setBusy("print");
     setError(null);
@@ -128,17 +141,55 @@ export default function SandboxPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ html }),
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Print failed");
-      setNotice(`Printed → ${d.file} (${d.pageCount} page${d.pageCount > 1 ? "s" : ""})`);
-      setTimeout(() => setNotice(null), 5000);
-      await load(); // version strip picks up the new file
-      setViewing(d.file); // show the fresh PDF on the right
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || "Preview failed");
+      }
+      const blob = await res.blob();
+      if (preview) URL.revokeObjectURL(preview.url);
+      setPreview({
+        url: URL.createObjectURL(blob),
+        blob,
+        pages: Number(res.headers.get("X-Page-Count") ?? 0),
+        file: res.headers.get("X-File-Name") ?? "Resume.pdf",
+      });
+      setViewing(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Print failed");
+      setError(e instanceof Error ? e.message : "Preview failed");
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Phase 2: persist the EXACT previewed bytes under today's name. */
+  async function confirmPrint() {
+    if (!preview) return;
+    setBusy("confirm");
+    setError(null);
+    try {
+      const res = await fetch("/api/sandbox/print", {
+        method: "PUT",
+        headers: { "Content-Type": "application/pdf" },
+        body: preview.blob,
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Save failed");
+      setNotice(`Saved → ${d.file}`);
+      setTimeout(() => setNotice(null), 5000);
+      URL.revokeObjectURL(preview.url);
+      setPreview(null);
+      await load(); // version strip picks up the new file
+      setViewing(d.file); // show the saved PDF on the right
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function cancelPrint() {
+    if (preview) URL.revokeObjectURL(preview.url);
+    setPreview(null);
   }
 
   if (available === null) {
@@ -223,17 +274,54 @@ export default function SandboxPage() {
         <div className="flex min-h-0 flex-col">
           <div className="flex items-center justify-between border-b border-line px-4 py-2">
             <span className="text-xs text-muted">
-              {viewing ? `PDF · ${viewing}` : "Live preview"}
+              {preview
+                ? `Print preview · ${preview.file} · ${preview.pages} page${preview.pages === 1 ? "" : "s"}`
+                : viewing
+                  ? `PDF · ${viewing}`
+                  : "Live preview"}
             </span>
-            <button
-              onClick={print}
-              disabled={busy !== null}
-              className="rounded bg-accent px-3 py-1 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-            >
-              {busy === "print" ? "Printing…" : "Print → today's PDF"}
-            </button>
+            {!preview && (
+              <button
+                onClick={print}
+                disabled={busy !== null}
+                className="rounded bg-accent px-3 py-1 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+              >
+                {busy === "print" ? "Rendering…" : "Print…"}
+              </button>
+            )}
           </div>
-          {viewing ? (
+          {preview && (
+            <div className="flex items-center justify-between gap-3 border-b border-line bg-amber-500/10 px-4 py-2">
+              <span className="text-xs text-amber-700">
+                Not saved yet — confirm to write{" "}
+                <span className="font-medium">{preview.file}</span> to your
+                Resume folder{preview.pages > 1 ? ` (⚠ ${preview.pages} pages)` : ""}
+              </span>
+              <div className="flex shrink-0 gap-2">
+                <button
+                  onClick={confirmPrint}
+                  disabled={busy !== null}
+                  className="rounded bg-accent px-3 py-1 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                >
+                  {busy === "confirm" ? "Saving…" : "Confirm & save"}
+                </button>
+                <button
+                  onClick={cancelPrint}
+                  disabled={busy !== null}
+                  className="rounded border border-line px-3 py-1 text-xs text-muted hover:bg-canvas"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {preview ? (
+            <iframe
+              src={preview.url}
+              className="min-h-0 flex-1 bg-white"
+              title="print preview"
+            />
+          ) : viewing ? (
             <iframe
               key={viewing}
               src={`/api/sandbox/file?name=${encodeURIComponent(viewing)}`}

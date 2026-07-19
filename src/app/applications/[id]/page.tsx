@@ -11,6 +11,7 @@ import {
 } from "@/lib/db/schema";
 import { ownedApplication } from "@/lib/db/scoped";
 import { StatusBadge } from "@/components/StatusBadge";
+import { VariantBadge } from "@/components/applications/VariantBadge";
 import { StatusControl } from "@/components/applications/StatusControl";
 import { ApplicationWorkspace } from "@/components/applications/ApplicationWorkspace";
 import { QaPanel } from "@/components/tailor/QaPanel";
@@ -130,7 +131,10 @@ export default async function ApplicationDetail({
       {/* Header */}
       <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">{app.company}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-semibold">{app.company}</h1>
+            <VariantBadge variant={app.variant} />
+          </div>
           <p className="text-sm text-muted">{app.roleTitle}</p>
         </div>
         <div className="flex items-center gap-3">

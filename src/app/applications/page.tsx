@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { applications } from "@/lib/db/schema";
 import { currentUserId } from "@/lib/auth/current-user";
 import { StatusBadge } from "@/components/StatusBadge";
+import { VariantBadge } from "@/components/applications/VariantBadge";
 import { DeleteApplicationButton } from "@/components/applications/DeleteApplicationButton";
 import { fmtDate, scoreColor } from "@/lib/ui/format";
 
@@ -28,6 +29,12 @@ export default async function ApplicationsPage() {
           >
             Export CSV
           </a>
+          <Link
+            href="/applications/new"
+            className="rounded border border-line bg-surface px-3 py-2 text-sm hover:bg-canvas"
+          >
+            Add Manual
+          </Link>
           <Link
             href="/tailor"
             className="rounded bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
@@ -77,7 +84,9 @@ export default async function ApplicationsPage() {
                   <td className="px-4 py-2">
                     <StatusBadge status={a.status} />
                   </td>
-                  <td className="px-4 py-2 text-xs text-muted">{a.variant}</td>
+                  <td className="px-4 py-2">
+                    <VariantBadge variant={a.variant} />
+                  </td>
                   <td className="px-4 py-2 text-xs text-muted">
                     {a.referralSource}
                   </td>
